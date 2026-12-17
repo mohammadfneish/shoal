@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 
 export interface Server {
+  /** Empty for one that was typed into the quick connect box and is not saved. */
   id: string
   name: string
   host: string
@@ -17,6 +18,12 @@ export interface Category {
   icon: string
   /** Empty for a top-level category. */
   parent: string
+}
+
+export interface Snippet {
+  id: string
+  name: string
+  command: string
 }
 
 export interface Prompt {
@@ -40,6 +47,19 @@ export interface Answer {
   remember: boolean
 }
 
+/** Output arrives as bytes, everything else as an event, in order. */
+type OnMessage = (m: SessionEvent | Uint8Array) => void
+
+function channel(onMessage: OnMessage) {
+  const events = new Channel<SessionEvent | ArrayBuffer | number[]>()
+  events.onmessage = (m) => {
+    if (m instanceof ArrayBuffer) onMessage(new Uint8Array(m))
+    else if (Array.isArray(m)) onMessage(Uint8Array.from(m))
+    else onMessage(m)
+  }
+  return events
+}
+
 export const api = {
   library: () => invoke<{ categories: Category[]; servers: Server[]; missingKeys: number }>('library'),
   saveServer: (server: Server) => invoke<void>('save_server', { server }),
@@ -58,21 +78,16 @@ export const api = {
     invoke<{ added: number; skipped: number }>('import_putty', { path }),
   relinkKeys: (folder: string) => invoke<number>('relink_keys', { folder }),
 
-  connect(
-    session: string,
-    serverId: string,
-    cols: number,
-    rows: number,
-    onMessage: (m: SessionEvent | Uint8Array) => void,
-  ) {
-    const events = new Channel<SessionEvent | ArrayBuffer | number[]>()
-    events.onmessage = (m) => {
-      if (m instanceof ArrayBuffer) onMessage(new Uint8Array(m))
-      else if (Array.isArray(m)) onMessage(Uint8Array.from(m))
-      else onMessage(m)
-    }
-    return invoke<void>('connect', { session, serverId, cols, rows, events })
-  },
+  /** Null until the list was first changed. */
+  snippets: () => invoke<Snippet[] | null>('snippets'),
+  saveSnippets: (all: Snippet[]) => invoke<void>('save_snippets', { all }),
+
+  connect: (session: string, server: Server, cols: number, rows: number, onMessage: OnMessage) =>
+    invoke<void>('connect', { session, server, cols, rows, events: channel(onMessage) }),
+  /** Runs in the background. `closed` is clean when the exit code was 0. */
+  runScript: (session: string, server: Server, script: string, onMessage: OnMessage) =>
+    invoke<void>('run_script', { session, server, script, events: channel(onMessage) }),
+  stopScript: (session: string) => invoke<void>('stop_script', { session }),
   send: (session: string, data: Uint8Array) =>
     invoke<void>('send_input', { session, data: Array.from(data) }),
   resize: (session: string, cols: number, rows: number) =>

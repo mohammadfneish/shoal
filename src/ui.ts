@@ -37,11 +37,11 @@ export function dialog(title: string, ...body: Child[]) {
   return d
 }
 
-export function confirmDialog(title: string, message: string, action: string): Promise<boolean> {
+export function confirmDialog(title: string, message: string, action: string, ...more: Child[]): Promise<boolean> {
   return new Promise((resolve) => {
     const ok = el('button', { className: 'danger' }, action)
     const cancel = el('button', {}, 'Cancel')
-    const d = dialog(title, el('p', {}, message), el('div', { className: 'actions' }, cancel, ok))
+    const d = dialog(title, el('p', {}, message), ...more, el('div', { className: 'actions' }, cancel, ok))
     let result = false
     ok.onclick = () => {
       result = true

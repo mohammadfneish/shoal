@@ -9,7 +9,7 @@
 use shoal_lib::{
     hostkeys::HostKeys,
     secrets::Secrets,
-    ssh::{run, Answer, Ctx, Event, Flow, Input, Prompt, Prompts},
+    ssh::{passphrase_key, run, run_script, Answer, Ctx, Event, Flow, Input, Prompt, Prompts},
     store::Server,
 };
 use std::{sync::Arc, time::Duration};
@@ -58,6 +58,13 @@ impl Rig {
     }
 
     fn open(&self, server: Server) -> Session {
+        self.start(|ctx, rx| run(server, ctx, (100, 30), rx))
+    }
+
+    fn start<F>(&self, job: impl FnOnce(Ctx, UnboundedReceiver<Input>) -> F) -> Session
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
         let (tx, events) = unbounded_channel();
         let (input, rx) = unbounded_channel();
         let flow = Arc::new(Flow::default());
@@ -73,7 +80,7 @@ impl Rig {
             input,
             flow,
             prompts: self.prompts.clone(),
-            task: tokio::spawn(run(server, ctx, (100, 30), rx)),
+            task: tokio::spawn(job(ctx, rx)),
             asked: vec![],
             notices: String::new(),
         }
@@ -276,4 +283,79 @@ async fn closing_a_tab_ends_the_session_on_the_server() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     a.type_in(&check);
     a.read_until("gone-2").await;
+}
+
+impl Rig {
+    fn script(&self, server: Server, script: &str) -> Session {
+        self.start(|ctx, rx| run_script(server, ctx, script.into(), rx))
+    }
+}
+
+impl Session {
+    /// Collects a script's output until it ends: (output, message, succeeded).
+    async fn finish(&mut self) -> (String, String, bool) {
+        let mut seen = String::new();
+        loop {
+            match self.next().await {
+                Event::Data(d) => {
+                    self.flow.ack(d.len());
+                    seen += &String::from_utf8_lossy(&d);
+                }
+                Event::Closed { message, clean } => return (seen, message, clean),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the Docker test server"]
+async fn scripts_report_output_and_exit_code() {
+    let rig = Rig::new();
+    let mut s = rig.script(server(2201, "plain.ppk"), "for i in 1 2; do\n  echo line-$i\ndone\necho oops >&2\nexit 3");
+    s.until_open(right).await.unwrap();
+    let (out, message, clean) = s.finish().await;
+    assert!(out.contains("line-1\nline-2\n") && out.contains("oops"), "{out}");
+    assert_eq!((message.as_str(), clean), ("Exit code 3", false));
+
+    // `cat` would wait for ever if its input stayed open. The output is larger than what
+    // may wait undrawn, so this also covers holding it back.
+    let mut s = rig.script(server(2201, "plain.ppk"), "cat; head -c 3000000 /dev/zero | tr '\\0' x");
+    s.until_open(right).await.unwrap();
+    let (out, message, clean) = s.finish().await;
+    assert_eq!((out.len(), message.as_str(), clean), (3_000_000, "Done", true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the Docker test server"]
+async fn stopping_a_script_ends_it_on_the_server() {
+    let rig = Rig::new();
+    let mut s = rig.script(server(2201, "plain.ppk"), "echo up; exec sleep 98765");
+    s.until_open(right).await.unwrap();
+    s.read_until("up").await;
+    s.input.send(Input::Stop).unwrap();
+    assert_eq!(s.finish().await.1, "Stopped");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut s = rig.script(server(2201, "plain.ppk"), "ps ax -o args | grep -c '^sleep 9876[5]'");
+    s.until_open(right).await.unwrap();
+    assert_eq!(s.finish().await.0.trim(), "0");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the Docker test server"]
+async fn connections_sharing_a_key_ask_for_its_passphrase_once() {
+    let rig = Rig::new();
+    let mut first = rig.script(server(2201, "v3.ppk"), "true");
+    first.until_open(right).await.unwrap();
+    rig.secrets.forget(&passphrase_key(&server(2201, "v3.ppk").key_path));
+    let mut runs = tokio::task::JoinSet::new();
+    for _ in 0..5 {
+        let mut s = rig.script(server(2201, "v3.ppk"), "echo hi");
+        runs.spawn(async move {
+            s.until_open(right).await.unwrap();
+            assert_eq!(s.finish().await.0, "hi\n");
+            s.asked.len()
+        });
+    }
+    assert_eq!(runs.join_all().await.into_iter().sum::<usize>(), 1);
 }

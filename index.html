@@ -20,9 +20,18 @@
       <div id="tabbar">
         <button id="toggle" class="icon" aria-label="Show or hide servers">☰</button>
         <div id="tabs" role="tablist"></div>
+        <button id="new" class="icon" title="New connection" aria-label="New connection">+</button>
+        <div class="tools">
+          <button id="broadcast-toggle" class="quiet"><span class="glyph waves"></span>Broadcast<span id="broadcast-left" class="count" hidden></span></button>
+          <button id="snippets-toggle" class="quiet"><span class="glyph code"></span>Snippets</button>
+        </div>
       </div>
-      <div id="panes">
-        <div id="empty"></div>
+      <div id="body">
+        <div id="panes">
+          <div id="welcome" class="view" hidden></div>
+          <div id="broadcast" class="view" hidden></div>
+        </div>
+        <aside id="snippets" aria-label="Snippets" hidden></aside>
       </div>
     </main>
     <div id="toast" role="status" hidden></div>

@@ -4,9 +4,14 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { api, type Prompt, type Server, type SessionEvent } from './api'
+import * as forms from './forms'
+import { promptForm } from './prompt'
+import { noteRecent } from './recent'
+import { address, DEFAULT, sameServer } from './state'
 import { byId, confirmDialog, el, fail, isMac, menu } from './ui'
 
 type State = 'connecting' | 'connected' | 'closed'
+export type View = 'terminals' | 'welcome' | 'broadcast'
 
 const theme = {
   background: '#0f1518',
@@ -36,7 +41,9 @@ const DEFAULT_FONT = isMac ? 13 : 14
 let fontSize = Number(localStorage.getItem('fontSize')) || DEFAULT_FONT
 
 const tabs: Tab[] = []
+/** The tab to go back to. It may be behind another view; see `visible`. */
 let active: Tab | null = null
+let view: View = 'terminals'
 let onChange = () => {}
 
 const utf8 = new TextEncoder()
@@ -91,6 +98,9 @@ class Tab {
       e.preventDefault()
       menu(e.clientX, e.clientY, [
         { label: 'Duplicate tab', run: () => openTab(this.server) },
+        ...(this.server.id
+          ? []
+          : [{ label: 'Save server…', run: () => forms.editServer({ ...this.server, category: DEFAULT }) }]),
         { label: 'Reconnect', run: () => this.connect() },
         { label: 'Close', run: () => void closeTab(this) },
         { label: 'Close other tabs', run: () => void closeOthers(this) },
@@ -130,7 +140,7 @@ class Tab {
     this.setState('connecting')
     this.say(`Connecting to ${this.server.host}…`)
     api
-      .connect(session, this.server.id, this.term.cols, this.term.rows, (m) => {
+      .connect(session, this.server, this.term.cols, this.term.rows, (m) => {
         if (session !== this.session) return
         if (m instanceof Uint8Array) this.draw(session, m)
         else this.handle(m)
@@ -148,7 +158,7 @@ class Tab {
         this.undrawn = 0
       }
     })
-    if (this !== active) this.button.classList.add('news')
+    if (this !== visible()) this.button.classList.add('news')
   }
 
   private handle(e: SessionEvent) {
@@ -157,6 +167,7 @@ class Tab {
         this.say(e.text)
         break
       case 'connected':
+        noteRecent(this.server)
         this.setState('connected')
         // The window may have been resized while signing in.
         void api.resize(this.session, this.term.cols, this.term.rows)
@@ -202,6 +213,13 @@ class Tab {
     this.term.focus()
   }
 
+  /** Types a command for the user. */
+  type(text: string, enter: boolean) {
+    this.term.paste(text)
+    if (enter) this.input(utf8.encode('\r'))
+    this.term.focus()
+  }
+
   focus() {
     const field = this.card?.querySelector<HTMLElement>('input, button')
     if (field) field.focus()
@@ -221,51 +239,15 @@ class Tab {
   /** Questions live inside their own tab, so several servers can ask at once. */
   private ask(id: number, p: Prompt) {
     this.clearCard()
-    const inputs = p.fields.map((f) =>
-      el('input', {
-        type: f.secret ? 'password' : 'text',
-        ariaLabel: f.label,
-        autocomplete: 'off',
-        spellcheck: false,
-      }),
-    )
-    const remember = el('input', { type: 'checkbox' })
-    const ok = el('button', { type: 'submit', className: p.danger ? 'danger' : 'primary' }, p.action)
-    const cancel = el('button', { type: 'button' }, 'Cancel')
-    const form = el(
-      'form',
-      { className: p.danger ? 'card warn' : 'card' },
-      el('h2', {}, p.title),
-      el('p', {}, p.message),
-      p.detail && el('pre', {}, p.detail),
-      ...p.fields.map((f, i) => el('label', {}, f.label, inputs[i])),
-      p.canRemember &&
-        el(
-          'label',
-          { className: 'check', title: 'Otherwise it is kept only until you quit Shoal' },
-          remember,
-          isMac ? 'Save in Keychain' : 'Save in Windows Credential Manager',
-        ),
-      el('div', { className: 'actions' }, cancel, ok),
-    )
-    const finish = (answer: Parameters<typeof api.answer>[1]) => {
+    const { form, focus } = promptForm(p, (answer) => {
       this.clearCard()
       void api.answer(id, answer)
-      if (this === active) this.term.focus()
-    }
-    form.onsubmit = (e) => {
-      e.preventDefault()
-      finish({ values: inputs.map((i) => i.value), remember: remember.checked })
-    }
-    cancel.onclick = () => finish(null)
-    form.onkeydown = (e) => {
-      if (e.key === 'Escape') finish(null)
-    }
+      if (this === visible()) this.term.focus()
+    })
     this.card = el('div', { className: 'cover' }, form)
     this.pane.append(this.card)
-    this.button.classList.toggle('asks', this !== active)
-    // With nothing to type, the safe choice gets the focus.
-    if (this === active) (inputs[0] ?? cancel).focus()
+    this.button.classList.toggle('asks', this !== visible())
+    if (this === visible()) focus.focus()
   }
 
   toggleFind() {
@@ -298,35 +280,54 @@ class Tab {
 }
 
 export function openTab(server: Server) {
-  const used = tabs.filter((t) => t.server.id === server.id).map((t) => t.number)
+  const used = tabs.filter((t) => sameServer(t.server, server)).map((t) => t.number)
   let n = 1
   while (used.includes(n)) n++
   const tab = new Tab(server, n)
   tab.title.textContent = n > 1 ? `${server.name} (${n})` : server.name
-  tab.button.title = `${server.user ? server.user + '@' : ''}${server.host}:${server.port}`
+  tab.button.title = address(server)
   tabs.push(tab)
   tab.mount()
   activate(tab)
   tab.connect()
 }
 
-function activate(tab: Tab | null) {
+/** `show` brings the terminals to the front if another view covers them. */
+function activate(tab: Tab | null, show = true) {
   active = tab
+  if (show) view = 'terminals'
+  const front = visible()
   for (const t of tabs) {
-    const on = t === tab
+    const on = t === front
     t.button.classList.toggle('on', on)
     t.button.ariaSelected = String(on)
     t.pane.classList.toggle('on', on)
     t.button.classList.toggle('asks', !on && t.asking)
   }
-  if (tab) {
-    tab.button.classList.remove('news')
-    tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    tab.refit()
+  if (front) {
+    front.button.classList.remove('news')
+    front.button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    front.refit()
     // After the pointer event that caused this, which would steal the focus.
-    setTimeout(() => tab.focus())
+    setTimeout(() => front === visible() && front.focus())
   }
   onChange()
+}
+
+/** The tab on screen, if a tab is what is on screen. */
+const visible = () => (view === 'terminals' ? active : null)
+
+/** The tab that typed input would reach right now. */
+export const ready = () => {
+  const tab = visible()
+  return tab?.state === 'connected' && !tab.asking ? tab : null
+}
+
+export const currentView = (): View => (view === 'terminals' && !tabs.length ? 'welcome' : view)
+
+export function showView(v: View) {
+  view = v
+  activate(active, false)
 }
 
 async function closeTab(tab: Tab) {
@@ -334,7 +335,7 @@ async function closeTab(tab: Tab) {
   if (i < 0) return
   tabs.splice(i, 1)
   tab.dispose()
-  if (active === tab) activate(tabs[i] ?? tabs[i - 1] ?? null)
+  if (active === tab) activate(tabs[i] ?? tabs[i - 1] ?? null, false)
   else onChange()
 }
 
@@ -353,7 +354,7 @@ export const liveCount = () => tabs.filter((t) => t.state === 'connected').lengt
 export const tabCount = (serverId: string) => tabs.filter((t) => t.server.id === serverId).length
 export const hasTabs = () => tabs.length > 0
 export const setOnChange = (f: () => void) => (onChange = f)
-export const focusActive = () => active?.focus()
+export const focusActive = () => visible()?.focus()
 
 /** Open tabs keep the details they reconnect with up to date. */
 export function refreshServers(servers: Server[]) {
@@ -396,9 +397,19 @@ function shortcut(e: KeyboardEvent): (() => void) | null {
     case 'KeyT':
       return () => active && openTab(active.server)
     case 'KeyW':
-      return () => active && void closeTab(active)
+      return () => {
+        const tab = visible()
+        if (tab) void closeTab(tab)
+        else showView('terminals')
+      }
     case 'KeyF':
-      return () => active?.toggleFind()
+      return () => visible()?.toggleFind()
+    case 'KeyN':
+      return () => byId('new').click()
+    case 'KeyE':
+      return () => byId('broadcast-toggle').click()
+    case 'KeyS':
+      return () => byId('snippets-toggle').click()
     case 'KeyB':
       return () => byId('toggle').click()
     case 'KeyO':
@@ -408,9 +419,9 @@ function shortcut(e: KeyboardEvent): (() => void) | null {
       }
     // macOS copies and pastes through its Edit menu.
     case 'KeyC':
-      return isMac ? null : () => active?.copy()
+      return isMac ? null : () => visible()?.copy()
     case 'KeyV':
-      return isMac ? null : () => void active?.paste()
+      return isMac ? null : () => void visible()?.paste()
   }
   return null
 }

@@ -1,7 +1,7 @@
 //! Saved servers and their category tree: one JSON file, written atomically.
 //! The order of both lists is the order shown on screen.
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs, io,
@@ -174,23 +174,15 @@ pub struct Store {
 }
 
 impl Store {
-    /// A file that cannot be parsed is moved aside, never overwritten.
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let mut data = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(File::V2(data)) => data,
-                Ok(File::V1(servers)) => {
-                    // Version 0.1 cannot read what is saved from now on.
-                    fs::copy(&path, path.with_extension("v1.json"))?;
-                    Data::from_v1(servers)
-                }
-                Err(_) => {
-                    fs::rename(&path, path.with_extension("json.corrupt"))?;
-                    Data::default()
-                }
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Data::default(),
-            Err(e) => return Err(e),
+        let mut data = match read_json(&path)? {
+            Some(File::V2(data)) => data,
+            Some(File::V1(servers)) => {
+                // Version 0.1 cannot read what is saved from now on.
+                fs::copy(&path, path.with_extension("v1.json"))?;
+                Data::from_v1(servers)
+            }
+            None => Data::default(),
         };
         data.normalize();
         Ok(Self { path, data })
@@ -342,15 +334,35 @@ impl Store {
         let mut next = self.data.clone();
         change(&mut next)?;
         next.normalize();
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&next)?)?;
-        fs::rename(&tmp, &self.path)?;
+        write_json(&self.path, &next)?;
         self.data = next;
         Ok(())
     }
+}
+
+/// None when there is no file. One that cannot be parsed is moved aside, never overwritten.
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    match fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => Ok(Some(value)),
+            Err(_) => {
+                fs::rename(path, path.with_extension("json.corrupt"))?;
+                Ok(None)
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Replaces the file in one step, so a crash never leaves half of it.
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    fs::rename(&tmp, path)
 }
 
 pub fn expand_home(path: &str) -> PathBuf {

@@ -37,5 +37,22 @@ export const pathOf = (id: string): string => {
   return c.parent ? `${pathOf(c.parent)} / ${c.name}` : c.name
 }
 
+/** `user@host:port`, leaving out the usual port. */
+export const address = (s: Server) =>
+  `${s.user ? `${s.user}@` : ''}${s.host.includes(':') ? `[${s.host}]` : s.host}${s.port === 22 ? '' : `:${s.port}`}`
+
+export const sameServer = (a: Server, b: Server) => a.id === b.id && (a.id !== '' || address(a) === address(b))
+
+/** Servers with every word in their name, address or category path. Null when there are no words. */
+export function findServers(text: string): Set<string> | null {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return null
+  const hit = (s: Server) => {
+    const hay = `${s.name} ${s.user}@${s.host} ${pathOf(s.category)}`.toLowerCase()
+    return words.every((w) => hay.includes(w))
+  }
+  return new Set(state.servers.filter(hit).map((s) => s.id))
+}
+
 export const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { numeric: true })

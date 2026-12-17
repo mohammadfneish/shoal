@@ -1,9 +1,10 @@
 // The server list: a tree of categories with selection, search and drag-and-drop.
 
 import { api, type Category, type Server } from './api'
+import * as broadcast from './broadcast'
 import * as forms from './forms'
 import { iconEl } from './icons'
-import { byName, category, childrenOf, isWithin, reload, ROOT, serversIn, state } from './state'
+import { address, byName, category, childrenOf, findServers, isWithin, reload, ROOT, serversIn, state } from './state'
 import * as tabs from './tabs'
 import { byId, closeMenu, confirmDialog, el, fail, menu, toast, type MenuItem } from './ui'
 
@@ -18,23 +19,8 @@ let cursor = ''
 
 // ---- Drawing
 
-/** Servers that match every search word in their name, address or category path. */
-function matching(): Set<string> | null {
-  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return null
-  const path = (id: string): string => {
-    const c = category(id)
-    return c ? `${path(c.parent)} ${c.name}` : ''
-  }
-  const hit = (s: Server) => {
-    const hay = `${s.name} ${s.user}@${s.host} ${path(s.category)}`.toLowerCase()
-    return words.every((w) => hay.includes(w))
-  }
-  return new Set(state.servers.filter(hit).map((s) => s.id))
-}
-
 export function render() {
-  const match = matching()
+  const match = findServers(search.value)
   const top = list.scrollTop
   const out: HTMLElement[] = []
   const count = (id: string): number =>
@@ -109,7 +95,7 @@ function row(s: Server, depth: number) {
   const more = el('button', { className: 'edit', title: 'More', ariaLabel: `More for ${s.name}`, tabIndex: -1 }, '⋯')
   const r = el(
     'div',
-    { className: 'server', role: 'treeitem', title: `${s.user ? s.user + '@' : ''}${s.host}:${s.port}\nDouble-click to connect` },
+    { className: 'server', role: 'treeitem', title: `${address(s)}\nDouble-click to connect` },
     el('span', { className: 'name' }, s.name),
     el('span', { className: 'host' }, s.host),
     open > 0 && openCount(open),
@@ -148,15 +134,19 @@ export function updateCounts() {
 function serverMenu(): MenuItem[] {
   const chosen = state.servers.filter((s) => selected.has(s.id))
   const [s] = chosen
-  const move = { label: 'Move to…', run: () => forms.moveServers(chosen.map((s) => s.id)) }
+  const ids = chosen.map((s) => s.id)
+  const move = { label: 'Move to…', run: () => forms.moveServers(ids) }
+  const script = { label: 'Run a script…', run: () => broadcast.open({ servers: ids }) }
   if (chosen.length > 1)
     return [
       { label: `Open ${chosen.length} servers`, run: () => chosen.forEach((s) => tabs.openTab(s)) },
+      script,
       move,
       { label: `Delete ${chosen.length} servers…`, run: () => void removeServers(chosen), danger: true },
     ]
   return [
     { label: 'Open in new tab', run: () => tabs.openTab(s) },
+    script,
     { label: 'Edit…', run: () => forms.editServer(s) },
     { label: 'Duplicate…', run: () => forms.editServer({ ...s, id: '', name: `${s.name} copy` }) },
     move,
@@ -172,6 +162,8 @@ function categoryMenu(c: Category): MenuItem[] {
     { label: 'Move to…', run: () => forms.moveCategory(c) },
     { label: 'Sort contents A to Z', run: () => sort(c.id) },
   ]
+  const inside = state.servers.filter((s) => isWithin(s.category, c.id)).map((s) => s.id)
+  if (inside.length) items.unshift({ label: 'Run a script on these servers…', run: () => broadcast.open({ servers: inside }) })
   if (c.id !== 'default') items.push({ label: 'Delete category…', run: () => void removeCategory(c), danger: true })
   return items
 }

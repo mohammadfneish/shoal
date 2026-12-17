@@ -15,7 +15,7 @@ use russh::{
         agent::{client::AgentClient, AgentIdentity},
         HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     },
-    mac, ChannelMsg, MethodKind, MethodSet, Preferred,
+    mac, ChannelMsg, MethodKind, MethodSet, Preferred, Sig,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,7 +47,7 @@ pub enum Event {
     Notice { text: String },
     Connected,
     Prompt { id: u64, prompt: Prompt },
-    /// `clean` means the remote shell ended normally.
+    /// `clean` means the remote shell ended normally, or the script succeeded.
     Closed { message: String, clean: bool },
 }
 
@@ -114,6 +114,8 @@ impl Flow {
 pub enum Input {
     Data(Vec<u8>),
     Resize(u32, u32),
+    /// Ends a script early. Shells end by closing their tab.
+    Stop,
 }
 
 #[derive(Clone)]
@@ -274,6 +276,7 @@ async fn session(
             let sent = match msg {
                 Input::Data(d) => writer.data_bytes(d).await,
                 Input::Resize(cols, rows) => writer.window_change(cols, rows, 0, 0).await,
+                Input::Stop => break,
             };
             if sent.is_err() {
                 break;
@@ -312,6 +315,87 @@ async fn session(
     .await;
     // A shell that ends at once probably printed why, so it is not treated as a normal exit.
     Ok(("Session ended".into(), started.elapsed() > Duration::from_secs(2)))
+}
+
+/// Runs one script without a terminal and reports its output and how it ended.
+pub async fn run_script(server: Server, ctx: Ctx, script: String, input: UnboundedReceiver<Input>) {
+    let (message, clean) = match execute(&server, &ctx, script, input).await {
+        Ok(end) => end,
+        Err(message) => (message, false),
+    };
+    (ctx.emit)(Event::Closed { message, clean });
+}
+
+async fn execute(
+    server: &Server,
+    ctx: &Ctx,
+    script: String,
+    mut input: UnboundedReceiver<Input>,
+) -> Result<(String, bool), String> {
+    let signed_in = async {
+        let mut handle = connect(server, ctx).await?;
+        sign_in(&mut handle, server, ctx).await?;
+        Ok::<_, String>(handle)
+    };
+    let handle = tokio::select! {
+        r = signed_in => r?,
+        _ = stopped(&mut input) => return Err("Stopped".into()),
+    };
+
+    let failed = |e: russh::Error| format!("Could not run the script: {e}");
+    let channel = handle.channel_open_session().await.map_err(failed)?;
+    channel.exec(true, script).await.map_err(failed)?;
+    // Nobody is there to type, so a command that reads input gets its end at once.
+    channel.eof().await.map_err(failed)?;
+    (ctx.emit)(Event::Connected);
+
+    let (mut output, writer) = channel.split();
+    let read_output = async {
+        let mut end = None;
+        loop {
+            ctx.flow.wait_for_room().await;
+            match output.wait().await {
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                    ctx.flow.undrawn.fetch_add(data.len() as i64, Ordering::SeqCst);
+                    (ctx.emit)(Event::Data(data.to_vec()));
+                }
+                Some(ChannelMsg::Failure) => return Err("The server refused to run the script".into()),
+                Some(ChannelMsg::ExitStatus { exit_status: 0 }) => end = Some(("Done".into(), true)),
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    end = Some((format!("Exit code {exit_status}"), false));
+                }
+                Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
+                    end = Some((format!("Ended by signal {signal_name:?}"), false));
+                }
+                Some(ChannelMsg::Close) | None => break,
+                Some(_) => {}
+            }
+        }
+        Ok(end.unwrap_or_else(|| ("Connection lost".into(), false)))
+    };
+    let end = tokio::select! {
+        r = read_output => r,
+        _ = stopped(&mut input) => {
+            // Closing alone would leave a silent command running on the server.
+            let _ = writer.signal(Sig::TERM).await;
+            let _ = writer.close().await;
+            Err("Stopped".into())
+        }
+    };
+    let _ = timeout(
+        Duration::from_secs(2),
+        handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
+    )
+    .await;
+    end
+}
+
+async fn stopped(input: &mut UnboundedReceiver<Input>) {
+    while let Some(msg) = input.recv().await {
+        if matches!(msg, Input::Stop) {
+            return;
+        }
+    }
 }
 
 async fn connect(server: &Server, ctx: &Ctx) -> Result<Handle<Client>, String> {
@@ -531,12 +615,29 @@ impl Auth<'_> {
                 }
             };
         }
-        if let Some(saved) = self.ctx.saved(&store_key).await {
-            if let Ok(k) = decode(text.clone(), Some(saved)).await {
-                return Ok(Some(k));
+        let turn = self.ctx.secrets.turn(&store_key);
+        let _turn = loop {
+            if let Some(saved) = self.ctx.saved(&store_key).await {
+                if let Ok(k) = decode(text.clone(), Some(saved.clone())).await {
+                    return Ok(Some(k));
+                }
+                // Unless another connection has put the right one there meanwhile.
+                if self.ctx.saved(&store_key).await == Some(saved) {
+                    self.ctx.forget(&store_key).await;
+                }
             }
-            self.ctx.forget(&store_key).await;
-        }
+            let held = match turn.try_lock() {
+                Ok(t) => t,
+                Err(_) => {
+                    self.ctx.notice(format!("Waiting for {name} to be unlocked for another server…"));
+                    turn.lock().await
+                }
+            };
+            // Answered while this one waited: use that, without holding up the others.
+            if self.ctx.saved(&store_key).await.is_none() {
+                break held;
+            }
+        };
         for attempt in 0..MAX_TRIES {
             let answer = self
                 .ctx

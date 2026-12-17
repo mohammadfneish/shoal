@@ -6,6 +6,17 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 ## Using it
 
 - **Connect:** double-click a server. Each double-click opens another tab.
+- **Connect by address:** press **+** in the tab bar, type `user@host:port` and press Enter. The
+  same screen lists the servers you used last. To keep an address, right-click its tab and choose
+  **Save server…**
+- **Snippets:** saved commands in a panel beside the terminal. Press ▶ to run one in the tab you
+  are looking at. Right-click one to edit it, to type it without running it, or to run it on
+  several servers. Shoal comes with a set for everyday checks on Linux servers; change or delete
+  them as you like.
+- **Broadcast:** runs one script on many servers and shows the output and exit code of each. Tick
+  the servers there, or right-click a selection or a category and choose **Run a script**. It runs
+  in the background, separately from your tabs, on up to 8 servers at a time. Nothing can be typed
+  into it, so `sudo` works only where it needs no password.
 - **Categories:** press **+** to add one, or right-click a category to add one inside it, as deep
   as you like. Each can have an emoji, a country flag or your own picture as its icon. New and
   imported servers start in **Default**.
@@ -24,6 +35,9 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 | | Windows | macOS |
 |---|---|---|
 | Find a server | Ctrl+Shift+O | ⌘O |
+| New connection | Ctrl+Shift+N | ⌘N |
+| Broadcast a script | Ctrl+Shift+E | ⌘E |
+| Snippets | Ctrl+Shift+S | ⌘S |
 | Same server in another tab | Ctrl+Shift+T | ⌘T |
 | Close tab | Middle-click or Ctrl+Shift+W | Middle-click or ⌘W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | same |
@@ -64,7 +78,8 @@ code against real OpenSSH servers in Docker; the commands are at the top of that
 ## Where things are kept
 
 `%APPDATA%\dev.shoal.client` on Windows, `~/Library/Application Support/dev.shoal.client` on
-macOS: `servers.json` (servers and categories, no passwords) and `known_hosts`. `~/.ssh/known_hosts` is read but never
+macOS: `servers.json` (servers and categories, no passwords), `snippets.json` (once you change a
+snippet) and `known_hosts`. `~/.ssh/known_hosts` is read but never
 changed.
 
 ## Credits

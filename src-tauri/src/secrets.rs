@@ -1,7 +1,10 @@
 //! Passwords and key passphrases. Kept in memory until the app quits, and in the
 //! system keychain (Windows Credential Manager, macOS Keychain) only on request.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 const SERVICE: &str = "Shoal";
 
@@ -9,6 +12,7 @@ const SERVICE: &str = "Shoal";
 pub struct Secrets {
     memory: Mutex<HashMap<String, String>>,
     memory_only: bool,
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Secrets {
@@ -19,6 +23,11 @@ impl Secrets {
 
     fn entry(&self, key: &str) -> Option<keyring::Entry> {
         (!self.memory_only).then(|| keyring::Entry::new(SERVICE, key).ok()).flatten()
+    }
+
+    /// Held while asking for a secret, so that connections needing the same one ask once.
+    pub fn turn(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.turns.lock().unwrap().entry(key.into()).or_default().clone()
     }
 
     pub fn get(&self, key: &str) -> Option<String> {

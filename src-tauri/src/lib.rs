@@ -1,11 +1,13 @@
 pub mod hostkeys;
 pub mod putty;
 pub mod secrets;
+pub mod snippets;
 pub mod ssh;
 pub mod store;
 
 use hostkeys::HostKeys;
 use serde::Serialize;
+use snippets::{Snippet, Snippets};
 use ssh::{Answer, Ctx, Event, Flow, Input, Prompts};
 use std::{
     collections::HashMap,
@@ -17,7 +19,7 @@ use tauri::{
     ipc::{Channel, InvokeResponseBody},
     Manager, State,
 };
-use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 struct Live {
     input: UnboundedSender<Input>,
@@ -27,6 +29,7 @@ struct Live {
 
 struct App {
     store: Mutex<Store>,
+    snippets: Mutex<Snippets>,
     secrets: Arc<secrets::Secrets>,
     prompts: Arc<Prompts>,
     host_keys: HostKeys,
@@ -126,38 +129,89 @@ fn relink_keys(app: State<App>, folder: PathBuf) -> Result<usize> {
     app.store.lock().unwrap().relink_keys(&folder).map_err(text)
 }
 
+#[tauri::command(async)]
+fn snippets(app: State<App>) -> Result<Option<Vec<Snippet>>> {
+    app.snippets.lock().unwrap().load().map_err(text)
+}
+
+#[tauri::command(async)]
+fn save_snippets(app: State<App>, all: Vec<Snippet>) -> Result<()> {
+    app.snippets.lock().unwrap().save(&all).map_err(text)
+}
+
+impl App {
+    /// Saved servers are looked up, so that the latest details are used. One without
+    /// an id was typed into the quick connect box and is used as it is.
+    fn resolve(&self, server: Server) -> Result<Server> {
+        if server.id.is_empty() {
+            return Ok(server);
+        }
+        self.store.lock().unwrap().get(&server.id).ok_or("This server was deleted".into())
+    }
+
+    fn start<F>(&self, session: String, events: Channel<InvokeResponseBody>, job: impl FnOnce(Ctx, UnboundedReceiver<Input>) -> F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let flow = Arc::new(Flow::default());
+        let (input, rx) = unbounded_channel();
+        let task = tauri::async_runtime::spawn(job(self.ctx(flow.clone(), events), rx));
+        let old = self.live.lock().unwrap().insert(session, Live { input, flow, task });
+        if let Some(old) = old {
+            old.task.abort();
+        }
+    }
+
+    fn ctx(&self, flow: Arc<Flow>, events: Channel<InvokeResponseBody>) -> Ctx {
+        Ctx {
+            // One channel for both kinds keeps output and status in order.
+            emit: Arc::new(move |event| {
+                let body = match event {
+                    Event::Data(bytes) => InvokeResponseBody::Raw(bytes),
+                    other => InvokeResponseBody::Json(serde_json::to_string(&other).unwrap_or_default()),
+                };
+                let _ = events.send(body);
+            }),
+            prompts: self.prompts.clone(),
+            secrets: self.secrets.clone(),
+            host_keys: self.host_keys.clone(),
+            flow,
+        }
+    }
+}
+
 #[tauri::command]
 fn connect(
     app: State<App>,
     session: String,
-    server_id: String,
+    server: Server,
     cols: u32,
     rows: u32,
     events: Channel<InvokeResponseBody>,
 ) -> Result<()> {
-    let server = app.store.lock().unwrap().get(&server_id).ok_or("This server was deleted")?;
-    let flow = Arc::new(Flow::default());
-    let ctx = Ctx {
-        // One channel for both kinds keeps output and status in order.
-        emit: Arc::new(move |event| {
-            let body = match event {
-                Event::Data(bytes) => InvokeResponseBody::Raw(bytes),
-                other => InvokeResponseBody::Json(serde_json::to_string(&other).unwrap_or_default()),
-            };
-            let _ = events.send(body);
-        }),
-        prompts: app.prompts.clone(),
-        secrets: app.secrets.clone(),
-        host_keys: app.host_keys.clone(),
-        flow: flow.clone(),
-    };
-    let (input, rx) = unbounded_channel();
-    let task = tauri::async_runtime::spawn(ssh::run(server, ctx, (cols, rows), rx));
-    let old = app.live.lock().unwrap().insert(session, Live { input, flow, task });
-    if let Some(old) = old {
-        old.task.abort();
-    }
+    let server = app.resolve(server)?;
+    app.start(session, events, |ctx, input| ssh::run(server, ctx, (cols, rows), input));
     Ok(())
+}
+
+#[tauri::command]
+fn run_script(
+    app: State<App>,
+    session: String,
+    server: Server,
+    script: String,
+    events: Channel<InvokeResponseBody>,
+) -> Result<()> {
+    let server = app.resolve(server)?;
+    app.start(session, events, |ctx, input| ssh::run_script(server, ctx, script, input));
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_script(app: State<App>, session: String) {
+    if let Some(s) = app.live.lock().unwrap().get(&session) {
+        let _ = s.input.send(Input::Stop);
+    }
 }
 
 #[tauri::command]
@@ -240,6 +294,7 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             app.manage(App {
                 store: Mutex::new(Store::open(dir.join("servers.json"))?),
+                snippets: Mutex::new(Snippets::new(dir.join("snippets.json"))),
                 secrets: Arc::default(),
                 prompts: Arc::default(),
                 host_keys: HostKeys {
@@ -263,7 +318,11 @@ pub fn run() {
             count_putty_sessions,
             import_putty,
             relink_keys,
+            snippets,
+            save_snippets,
             connect,
+            run_script,
+            stop_script,
             send_input,
             resize,
             ack,
