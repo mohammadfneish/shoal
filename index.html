@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shoal</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <aside id="sidebar">
+      <div class="side-head">
+        <input id="search" type="search" placeholder="Search servers" aria-label="Search servers" spellcheck="false" autocomplete="off" />
+        <button id="add" class="icon" title="Add server" aria-label="Add server">+</button>
+      </div>
+      <div id="servers" role="listbox" aria-label="Servers" tabindex="0"></div>
+      <div id="missing" class="side-note" hidden></div>
+      <div class="side-foot"><button id="import" class="quiet">Import from PuTTY</button></div>
+    </aside>
+    <main>
+      <div id="tabbar">
+        <button id="toggle" class="icon" aria-label="Show or hide servers">☰</button>
+        <div id="tabs" role="tablist"></div>
+      </div>
+      <div id="panes">
+        <div id="empty"></div>
+      </div>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

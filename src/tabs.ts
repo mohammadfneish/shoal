@@ -1,0 +1,421 @@
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { Terminal } from '@xterm/xterm'
+import '@xterm/xterm/css/xterm.css'
+import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { api, type Prompt, type Server, type SessionEvent } from './api'
+import { byId, confirmDialog, el, fail, isMac, menu } from './ui'
+
+type State = 'connecting' | 'connected' | 'closed'
+
+const theme = {
+  background: '#0f1518',
+  foreground: '#d3dde0',
+  cursor: '#7fe3d0',
+  cursorAccent: '#0f1518',
+  selectionBackground: '#2c5560',
+  black: '#1b2429',
+  red: '#e8776f',
+  green: '#8fcf8a',
+  yellow: '#e3c07a',
+  blue: '#74aee6',
+  magenta: '#c89be0',
+  cyan: '#6fcfc4',
+  white: '#c9d4d7',
+  brightBlack: '#6b7d84',
+  brightRed: '#ff9a91',
+  brightGreen: '#b0e6a8',
+  brightYellow: '#f5d999',
+  brightBlue: '#9bc8f5',
+  brightMagenta: '#dfbaf2',
+  brightCyan: '#98e8de',
+  brightWhite: '#f2f7f8',
+}
+
+const DEFAULT_FONT = isMac ? 13 : 14
+let fontSize = Number(localStorage.getItem('fontSize')) || DEFAULT_FONT
+
+const tabs: Tab[] = []
+let active: Tab | null = null
+let onChange = () => {}
+
+const utf8 = new TextEncoder()
+
+class Tab {
+  readonly title = el('span', { className: 'title' })
+  readonly dot = el('span', { className: 'dot' })
+  readonly button = el('div', { className: 'tab', role: 'tab', tabIndex: -1 })
+  readonly pane = el('div', { className: 'pane' })
+  readonly screen = el('div', { className: 'screen' })
+  readonly term = new Terminal({
+    theme,
+    fontSize,
+    fontFamily: isMac ? 'SF Mono, Menlo, monospace' : 'Cascadia Mono, Consolas, monospace',
+    scrollback: 10000,
+    cursorBlink: true,
+    macOptionIsMeta: true,
+    rightClickSelectsWord: false,
+  })
+  readonly fit = new FitAddon()
+  readonly find = new SearchAddon()
+  state: State = 'connecting'
+  /** Changes on every reconnect, so late events from the old connection are ignored. */
+  session = ''
+  private undrawn = 0
+  private card: HTMLElement | null = null
+  private findBar: HTMLElement | null = null
+
+  constructor(
+    public server: Server,
+    readonly number: number,
+  ) {
+    const close = el('button', { className: 'close', ariaLabel: 'Close tab', tabIndex: -1 }, '×')
+    close.onclick = (e) => {
+      e.stopPropagation()
+      void closeTab(this)
+    }
+    this.button.append(this.dot, this.title, close)
+    // Braces matter: an `on…` handler that returns false cancels the event.
+    this.button.onpointerdown = (e) => {
+      if (e.button === 0) activate(this)
+    }
+    this.button.onauxclick = (e) => {
+      if (e.button === 1) void closeTab(this)
+    }
+    this.button.oncontextmenu = (e) => {
+      e.preventDefault()
+      menu(e.clientX, e.clientY, [
+        { label: 'Duplicate tab', run: () => openTab(this.server) },
+        { label: 'Reconnect', run: () => this.connect() },
+        { label: 'Close', run: () => void closeTab(this) },
+        { label: 'Close other tabs', run: () => void closeOthers(this) },
+      ])
+    }
+    this.pane.append(this.screen)
+    this.term.loadAddon(this.fit)
+    this.term.loadAddon(this.find)
+    this.term.attachCustomKeyEventHandler((e) => !isShortcut(e))
+    this.term.onData((d) => this.input(utf8.encode(d)))
+    this.term.onBinary((d) => this.input(Uint8Array.from(d, (c) => c.charCodeAt(0))))
+    this.term.onResize(({ cols, rows }) => void api.resize(this.session, cols, rows))
+    // As in PuTTY: selecting copies, right-click pastes.
+    this.screen.addEventListener('pointerup', (e) => e.button === 0 && setTimeout(() => this.copy()))
+    this.screen.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      void this.paste()
+    })
+  }
+
+  mount() {
+    byId('tabs').append(this.button)
+    byId('panes').append(this.pane)
+    this.term.open(this.screen)
+    new ResizeObserver(() => this.refit()).observe(this.screen)
+  }
+
+  refit() {
+    if (this === active && this.screen.clientWidth > 0) this.fit.fit()
+  }
+
+  connect() {
+    if (this.session) void api.disconnect(this.session)
+    const session = (this.session = crypto.randomUUID())
+    this.undrawn = 0
+    this.clearCard()
+    this.setState('connecting')
+    this.say(`Connecting to ${this.server.host}…`)
+    api
+      .connect(session, this.server.id, this.term.cols, this.term.rows, (m) => {
+        if (session !== this.session) return
+        if (m instanceof Uint8Array) this.draw(session, m)
+        else this.handle(m)
+      })
+      .catch((e) => this.handle({ type: 'closed', message: String(e), clean: false }))
+  }
+
+  private draw(session: string, bytes: Uint8Array) {
+    this.term.write(bytes, () => {
+      if (session !== this.session) return
+      this.undrawn += bytes.length
+      // Reported in batches; the backend pauses well above this amount.
+      if (this.undrawn >= 65536) {
+        void api.ack(session, this.undrawn)
+        this.undrawn = 0
+      }
+    })
+    if (this !== active) this.button.classList.add('news')
+  }
+
+  private handle(e: SessionEvent) {
+    switch (e.type) {
+      case 'notice':
+        this.say(e.text)
+        break
+      case 'connected':
+        this.setState('connected')
+        // The window may have been resized while signing in.
+        void api.resize(this.session, this.term.cols, this.term.rows)
+        break
+      case 'prompt':
+        this.ask(e.id, e.prompt)
+        break
+      case 'closed':
+        this.clearCard()
+        void api.disconnect(this.session)
+        this.setState('closed')
+        if (e.clean) void closeTab(this)
+        else this.say(`\n${e.message}. Press Enter to reconnect.`)
+    }
+  }
+
+  private input(data: Uint8Array) {
+    if (this.state === 'connected') void api.send(this.session, data)
+    else if (this.state === 'closed' && data.length === 1 && data[0] === 13) this.connect()
+  }
+
+  /** A line from Shoal itself. Control characters are dropped: banners come from the server. */
+  private say(text: string) {
+    const safe = text.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '').replace(/\n/g, '\r\n')
+    this.term.write(`\x1b[0m\x1b[90m${safe}\x1b[0m\r\n`)
+  }
+
+  private setState(s: State) {
+    this.state = s
+    this.button.dataset.state = s
+    onChange()
+  }
+
+  copy() {
+    const text = this.term.getSelection()
+    if (text) writeText(text).catch(fail)
+  }
+
+  async paste() {
+    // Rejects when the clipboard holds something other than text.
+    const text = await readText().catch(() => '')
+    if (text) this.term.paste(text)
+    this.term.focus()
+  }
+
+  focus() {
+    const field = this.card?.querySelector<HTMLElement>('input, button')
+    if (field) field.focus()
+    else this.term.focus()
+  }
+
+  get asking() {
+    return this.card !== null
+  }
+
+  clearCard() {
+    this.card?.remove()
+    this.card = null
+    this.button.classList.remove('asks')
+  }
+
+  /** Questions live inside their own tab, so several servers can ask at once. */
+  private ask(id: number, p: Prompt) {
+    this.clearCard()
+    const inputs = p.fields.map((f) =>
+      el('input', {
+        type: f.secret ? 'password' : 'text',
+        ariaLabel: f.label,
+        autocomplete: 'off',
+        spellcheck: false,
+      }),
+    )
+    const remember = el('input', { type: 'checkbox' })
+    const ok = el('button', { type: 'submit', className: p.danger ? 'danger' : 'primary' }, p.action)
+    const cancel = el('button', { type: 'button' }, 'Cancel')
+    const form = el(
+      'form',
+      { className: p.danger ? 'card warn' : 'card' },
+      el('h2', {}, p.title),
+      el('p', {}, p.message),
+      p.detail && el('pre', {}, p.detail),
+      ...p.fields.map((f, i) => el('label', {}, f.label, inputs[i])),
+      p.canRemember &&
+        el(
+          'label',
+          { className: 'check', title: 'Otherwise it is kept only until you quit Shoal' },
+          remember,
+          isMac ? 'Save in Keychain' : 'Save in Windows Credential Manager',
+        ),
+      el('div', { className: 'actions' }, cancel, ok),
+    )
+    const finish = (answer: Parameters<typeof api.answer>[1]) => {
+      this.clearCard()
+      void api.answer(id, answer)
+      if (this === active) this.term.focus()
+    }
+    form.onsubmit = (e) => {
+      e.preventDefault()
+      finish({ values: inputs.map((i) => i.value), remember: remember.checked })
+    }
+    cancel.onclick = () => finish(null)
+    form.onkeydown = (e) => {
+      if (e.key === 'Escape') finish(null)
+    }
+    this.card = el('div', { className: 'cover' }, form)
+    this.pane.append(this.card)
+    this.button.classList.toggle('asks', this !== active)
+    // With nothing to type, the safe choice gets the focus.
+    if (this === active) (inputs[0] ?? cancel).focus()
+  }
+
+  toggleFind() {
+    if (this.findBar) {
+      this.findBar.remove()
+      this.findBar = null
+      this.find.clearDecorations()
+      this.term.focus()
+      return
+    }
+    const box = el('input', { type: 'search', placeholder: 'Find', ariaLabel: 'Find in terminal' })
+    box.oninput = () => this.find.findPrevious(box.value, { incremental: true })
+    box.onkeydown = (e) => {
+      if (e.key === 'Escape') this.toggleFind()
+      else if (e.key === 'Enter' && e.shiftKey) this.find.findNext(box.value)
+      else if (e.key === 'Enter') this.find.findPrevious(box.value)
+    }
+    this.findBar = el('div', { className: 'find' }, box)
+    this.pane.append(this.findBar)
+    box.focus()
+  }
+
+  dispose() {
+    void api.disconnect(this.session)
+    this.session = ''
+    this.button.remove()
+    this.pane.remove()
+    this.term.dispose()
+  }
+}
+
+export function openTab(server: Server) {
+  const used = tabs.filter((t) => t.server.id === server.id).map((t) => t.number)
+  let n = 1
+  while (used.includes(n)) n++
+  const tab = new Tab(server, n)
+  tab.title.textContent = n > 1 ? `${server.name} (${n})` : server.name
+  tab.button.title = `${server.user ? server.user + '@' : ''}${server.host}:${server.port}`
+  tabs.push(tab)
+  tab.mount()
+  activate(tab)
+  tab.connect()
+}
+
+function activate(tab: Tab | null) {
+  active = tab
+  for (const t of tabs) {
+    const on = t === tab
+    t.button.classList.toggle('on', on)
+    t.button.ariaSelected = String(on)
+    t.pane.classList.toggle('on', on)
+    t.button.classList.toggle('asks', !on && t.asking)
+  }
+  if (tab) {
+    tab.button.classList.remove('news')
+    tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    tab.refit()
+    // After the pointer event that caused this, which would steal the focus.
+    setTimeout(() => tab.focus())
+  }
+  onChange()
+}
+
+async function closeTab(tab: Tab) {
+  const i = tabs.indexOf(tab)
+  if (i < 0) return
+  tabs.splice(i, 1)
+  tab.dispose()
+  if (active === tab) activate(tabs[i] ?? tabs[i - 1] ?? null)
+  else onChange()
+}
+
+async function closeOthers(keep: Tab) {
+  const others = tabs.filter((t) => t !== keep)
+  const live = others.filter((t) => t.state === 'connected').length
+  if (live && !(await confirmDialog('Close other tabs?', sessionsEnd(live), 'Close tabs'))) return
+  for (const t of others) void closeTab(t)
+  activate(keep)
+}
+
+export const sessionsEnd = (n: number) =>
+  n === 1 ? 'One open session will end.' : `${n} open sessions will end.`
+
+export const liveCount = () => tabs.filter((t) => t.state === 'connected').length
+export const tabCount = (serverId: string) => tabs.filter((t) => t.server.id === serverId).length
+export const hasTabs = () => tabs.length > 0
+export const setOnChange = (f: () => void) => (onChange = f)
+export const focusActive = () => active?.focus()
+
+/** Open tabs keep the details they reconnect with up to date. */
+export function refreshServers(servers: Server[]) {
+  for (const t of tabs) {
+    const s = servers.find((s) => s.id === t.server.id)
+    if (!s) continue
+    t.server = s
+    t.title.textContent = t.number > 1 ? `${s.name} (${t.number})` : s.name
+  }
+}
+
+function setFont(size: number) {
+  fontSize = Math.min(32, Math.max(8, size))
+  localStorage.setItem('fontSize', String(fontSize))
+  for (const t of tabs) t.term.options.fontSize = fontSize
+  active?.refit()
+}
+
+function step(by: number) {
+  if (active && tabs.length) activate(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length])
+}
+
+/**
+ * Cmd on macOS. Ctrl+Shift elsewhere, because plain Ctrl+letter belongs to the
+ * remote shell.
+ */
+function shortcut(e: KeyboardEvent): (() => void) | null {
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') return () => step(e.shiftKey ? -1 : 1)
+  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  if (!primary || e.altKey) return null
+  if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    const t = tabs[Number(e.code[5]) - 1]
+    return () => t && activate(t)
+  }
+  if (e.key === '=' || e.key === '+') return () => setFont(fontSize + 1)
+  if (e.key === '-' && !e.shiftKey) return () => setFont(fontSize - 1)
+  if (e.code === 'Digit0' && !e.shiftKey) return () => setFont(DEFAULT_FONT)
+  if (isMac === e.shiftKey) return null
+  switch (e.code) {
+    case 'KeyT':
+      return () => active && openTab(active.server)
+    case 'KeyW':
+      return () => active && void closeTab(active)
+    case 'KeyF':
+      return () => active?.toggleFind()
+    case 'KeyB':
+      return () => byId('toggle').click()
+    case 'KeyO':
+      return () => {
+        document.body.classList.remove('no-side')
+        byId<HTMLInputElement>('search').select()
+      }
+    // macOS copies and pastes through its Edit menu.
+    case 'KeyC':
+      return isMac ? null : () => active?.copy()
+    case 'KeyV':
+      return isMac ? null : () => void active?.paste()
+  }
+  return null
+}
+
+const isShortcut = (e: KeyboardEvent) => shortcut(e) !== null
+
+addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return
+  const run = shortcut(e)
+  if (!run) return
+  e.preventDefault()
+  run()
+})

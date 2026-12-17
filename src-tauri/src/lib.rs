@@ -1,0 +1,244 @@
+pub mod hostkeys;
+pub mod putty;
+pub mod secrets;
+pub mod ssh;
+pub mod store;
+
+use hostkeys::HostKeys;
+use serde::Serialize;
+use ssh::{Answer, Ctx, Event, Flow, Input, Prompts};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use store::{Server, Store};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    Manager, State,
+};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+struct Live {
+    input: UnboundedSender<Input>,
+    flow: Arc<Flow>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+struct App {
+    store: Mutex<Store>,
+    secrets: Arc<secrets::Secrets>,
+    prompts: Arc<Prompts>,
+    host_keys: HostKeys,
+    live: Mutex<HashMap<String, Live>>,
+}
+
+type Result<T> = std::result::Result<T, String>;
+
+fn text(e: impl ToString) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerList {
+    servers: Vec<Server>,
+    missing_keys: usize,
+}
+
+#[derive(Serialize)]
+struct Imported {
+    added: usize,
+    skipped: usize,
+}
+
+#[tauri::command(async)]
+fn list_servers(app: State<App>) -> ServerList {
+    let store = app.store.lock().unwrap();
+    ServerList { servers: store.list(), missing_keys: store.missing_keys() }
+}
+
+#[tauri::command(async)]
+fn save_server(app: State<App>, server: Server) -> Result<()> {
+    app.store.lock().unwrap().upsert(server).map_err(text)
+}
+
+#[tauri::command(async)]
+fn delete_server(app: State<App>, id: String) -> Result<()> {
+    app.store.lock().unwrap().remove(&id).map_err(text)
+}
+
+#[tauri::command(async)]
+fn forget_secrets(app: State<App>, server: Server) {
+    app.secrets.forget(&ssh::password_key(&server.user, &server.host, server.port));
+    if !server.key_path.is_empty() {
+        app.secrets.forget(&ssh::passphrase_key(&server.key_path));
+    }
+}
+
+#[tauri::command(async)]
+fn count_putty_sessions() -> usize {
+    putty::local_sessions().len()
+}
+
+/// Imports from a .reg file, or from PuTTY on this computer when no path is given.
+#[tauri::command(async)]
+fn import_putty(app: State<App>, path: Option<PathBuf>) -> Result<Imported> {
+    let found = match path {
+        Some(p) => putty::reg_file_sessions(&std::fs::read(p).map_err(text)?),
+        None => putty::local_sessions(),
+    };
+    if found.is_empty() {
+        return Err("No PuTTY SSH sessions found there".into());
+    }
+    let (added, skipped) = app.store.lock().unwrap().import(found).map_err(text)?;
+    Ok(Imported { added, skipped })
+}
+
+#[tauri::command(async)]
+fn relink_keys(app: State<App>, folder: PathBuf) -> Result<usize> {
+    app.store.lock().unwrap().relink_keys(&folder).map_err(text)
+}
+
+#[tauri::command]
+fn connect(
+    app: State<App>,
+    session: String,
+    server_id: String,
+    cols: u32,
+    rows: u32,
+    events: Channel<InvokeResponseBody>,
+) -> Result<()> {
+    let server = app.store.lock().unwrap().get(&server_id).ok_or("This server was deleted")?;
+    let flow = Arc::new(Flow::default());
+    let ctx = Ctx {
+        // One channel for both kinds keeps output and status in order.
+        emit: Arc::new(move |event| {
+            let body = match event {
+                Event::Data(bytes) => InvokeResponseBody::Raw(bytes),
+                other => InvokeResponseBody::Json(serde_json::to_string(&other).unwrap_or_default()),
+            };
+            let _ = events.send(body);
+        }),
+        prompts: app.prompts.clone(),
+        secrets: app.secrets.clone(),
+        host_keys: app.host_keys.clone(),
+        flow: flow.clone(),
+    };
+    let (input, rx) = unbounded_channel();
+    let task = tauri::async_runtime::spawn(ssh::run(server, ctx, (cols, rows), rx));
+    let old = app.live.lock().unwrap().insert(session, Live { input, flow, task });
+    if let Some(old) = old {
+        old.task.abort();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn send_input(app: State<App>, session: String, data: Vec<u8>) {
+    if let Some(s) = app.live.lock().unwrap().get(&session) {
+        let _ = s.input.send(Input::Data(data));
+    }
+}
+
+#[tauri::command]
+fn resize(app: State<App>, session: String, cols: u32, rows: u32) {
+    if let Some(s) = app.live.lock().unwrap().get(&session) {
+        let _ = s.input.send(Input::Resize(cols, rows));
+    }
+}
+
+#[tauri::command]
+fn ack(app: State<App>, session: String, bytes: usize) {
+    if let Some(s) = app.live.lock().unwrap().get(&session) {
+        s.flow.ack(bytes);
+    }
+}
+
+#[tauri::command]
+fn disconnect(app: State<App>, session: String) {
+    if let Some(s) = app.live.lock().unwrap().remove(&session) {
+        s.task.abort();
+    }
+}
+
+#[tauri::command]
+fn answer_prompt(app: State<App>, id: u64, answer: Option<Answer>) {
+    app.prompts.answer(id, answer);
+}
+
+/// The stock macOS menu binds Cmd+W to "close window", which would drop every
+/// session at once, and a Quit that skips the "sessions are open" question.
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    let quit = MenuItemBuilder::with_id("quit", "Quit Shoal").accelerator("Cmd+Q").build(app)?;
+    let main = SubmenuBuilder::new(app, "Shoal")
+        .about(Some(AboutMetadata::default()))
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&quit)
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().fullscreen().build()?;
+    MenuBuilder::new(app).items(&[&main, &edit, &window]).build()
+}
+
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init());
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_menu).on_menu_event(|app, event| {
+        if event.id() == "quit" {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.close();
+            }
+        }
+    });
+
+    builder
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            app.manage(App {
+                store: Mutex::new(Store::open(dir.join("servers.json"))?),
+                secrets: Arc::default(),
+                prompts: Arc::default(),
+                host_keys: HostKeys {
+                    own: dir.join("known_hosts"),
+                    system: dirs::home_dir().map(|h| h.join(".ssh/known_hosts")),
+                },
+                live: Mutex::default(),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_servers,
+            save_server,
+            delete_server,
+            forget_secrets,
+            count_putty_sessions,
+            import_putty,
+            relink_keys,
+            connect,
+            send_input,
+            resize,
+            ack,
+            disconnect,
+            answer_prompt
+        ])
+        .run(tauri::generate_context!())
+        .expect("could not start Shoal");
+}
