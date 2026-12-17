@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use store::{Server, Store};
+use store::{Category, Data, Server, Store};
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
     Manager, State,
@@ -41,8 +41,9 @@ fn text(e: impl ToString) -> String {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ServerList {
-    servers: Vec<Server>,
+struct Library {
+    #[serde(flatten)]
+    data: Data,
     missing_keys: usize,
 }
 
@@ -53,19 +54,44 @@ struct Imported {
 }
 
 #[tauri::command(async)]
-fn list_servers(app: State<App>) -> ServerList {
+fn library(app: State<App>) -> Library {
     let store = app.store.lock().unwrap();
-    ServerList { servers: store.list(), missing_keys: store.missing_keys() }
+    Library { data: store.data().clone(), missing_keys: store.missing_keys() }
 }
 
 #[tauri::command(async)]
 fn save_server(app: State<App>, server: Server) -> Result<()> {
-    app.store.lock().unwrap().upsert(server).map_err(text)
+    app.store.lock().unwrap().save_server(server).map_err(text)
 }
 
 #[tauri::command(async)]
-fn delete_server(app: State<App>, id: String) -> Result<()> {
-    app.store.lock().unwrap().remove(&id).map_err(text)
+fn delete_servers(app: State<App>, ids: Vec<String>) -> Result<()> {
+    app.store.lock().unwrap().delete_servers(&ids).map_err(text)
+}
+
+#[tauri::command(async)]
+fn move_servers(app: State<App>, ids: Vec<String>, category: String, before: Option<String>) -> Result<()> {
+    app.store.lock().unwrap().move_servers(&ids, &category, before.as_deref()).map_err(text)
+}
+
+#[tauri::command(async)]
+fn save_category(app: State<App>, category: Category) -> Result<String> {
+    app.store.lock().unwrap().save_category(category).map_err(text)
+}
+
+#[tauri::command(async)]
+fn delete_category(app: State<App>, id: String) -> Result<()> {
+    app.store.lock().unwrap().delete_category(&id).map_err(text)
+}
+
+#[tauri::command(async)]
+fn move_category(app: State<App>, id: String, parent: String, before: Option<String>) -> Result<()> {
+    app.store.lock().unwrap().move_category(&id, &parent, before.as_deref()).map_err(text)
+}
+
+#[tauri::command(async)]
+fn arrange(app: State<App>, ids: Vec<String>) -> Result<()> {
+    app.store.lock().unwrap().arrange(&ids).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -225,9 +251,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_servers,
+            library,
             save_server,
-            delete_server,
+            delete_servers,
+            move_servers,
+            save_category,
+            delete_category,
+            move_category,
+            arrange,
             forget_secrets,
             count_putty_sessions,
             import_putty,

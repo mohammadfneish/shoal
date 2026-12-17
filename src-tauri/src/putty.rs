@@ -139,13 +139,12 @@ fn to_server(raw_name: &str, v: &Values) -> Option<Server> {
         return None;
     }
     Some(Server {
-        id: String::new(),
         name: unmunge(raw_name),
         host: host.into(),
         port: get("PortNumber").parse().ok().filter(|p| *p != 0).unwrap_or(22),
         user: user.into(),
         key_path: get("PublicKeyFile").into(),
-        group: String::new(),
+        ..Default::default()
     })
 }
 

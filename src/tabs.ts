@@ -79,6 +79,11 @@ class Tab {
     this.button.onpointerdown = (e) => {
       if (e.button === 0) activate(this)
     }
+    // Middle-click closes. Without this the webview starts auto-scrolling instead
+    // whenever the tab bar is too full to fit.
+    this.button.onmousedown = (e) => {
+      if (e.button === 1) e.preventDefault()
+    }
     this.button.onauxclick = (e) => {
       if (e.button === 1) void closeTab(this)
     }
@@ -114,7 +119,7 @@ class Tab {
   }
 
   refit() {
-    if (this === active && this.screen.clientWidth > 0) this.fit.fit()
+    if (this.screen.clientWidth > 0) this.fit.fit()
   }
 
   connect() {

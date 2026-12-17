@@ -6,6 +6,15 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 ## Using it
 
 - **Connect:** double-click a server. Each double-click opens another tab.
+- **Categories:** press **+** to add one, or right-click a category to add one inside it, as deep
+  as you like. Each can have an emoji, a country flag or your own picture as its icon. New and
+  imported servers start in **Default**.
+- **Arranging:** drag servers and categories anywhere in the tree. Drop near the edge of a row to
+  place something before or after it, or on a category to put it inside. **Sort contents A to Z**
+  is in the category's menu.
+- **Many at once:** Ctrl+click (⌘ on a Mac) or Shift+click to select several servers, then drag
+  them, or right-click to open, move or delete them all. To sort a long list quickly, search,
+  click a result, press Ctrl+A, then right-click and choose **Move to…**
 - **Copy and paste** work as in PuTTY: selecting copies, right-click pastes.
 - **Keys:** `.ppk` (versions 2 and 3), OpenSSH and PEM files work directly. Keys held by
   Pageant or an SSH agent are used too.
@@ -16,7 +25,7 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 |---|---|---|
 | Find a server | Ctrl+Shift+O | ⌘O |
 | Same server in another tab | Ctrl+Shift+T | ⌘T |
-| Close tab | Ctrl+Shift+W | ⌘W |
+| Close tab | Middle-click or Ctrl+Shift+W | Middle-click or ⌘W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | same |
 | Go to tab 1–9 | Ctrl+1–9 | ⌘1–9 |
 | Find in terminal | Ctrl+Shift+F | ⌘F |
@@ -24,12 +33,10 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 | Show or hide servers | Ctrl+Shift+B | ⌘B |
 | Text size | Ctrl+plus / minus / 0 | ⌘ plus / minus / 0 |
 
-## Moving PuTTY sessions to a Mac
+## Running it on a Mac
 
-1. On Windows, run `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`.
-2. Copy `putty.reg` and your `.ppk` files to the Mac.
-3. In Shoal choose **Import from PuTTY**, then **Choose a .reg file…**
-4. Click **Choose the folder with your keys**. Keys are matched by file name.
+See [docs/mac.md](docs/mac.md): building or downloading the app, the first launch, and bringing
+your servers, categories and keys over from Windows.
 
 ## Building
 
@@ -57,5 +64,11 @@ code against real OpenSSH servers in Docker; the commands are at the top of that
 ## Where things are kept
 
 `%APPDATA%\dev.shoal.client` on Windows, `~/Library/Application Support/dev.shoal.client` on
-macOS: `servers.json` (no passwords) and `known_hosts`. `~/.ssh/known_hosts` is read but never
+macOS: `servers.json` (servers and categories, no passwords) and `known_hosts`. `~/.ssh/known_hosts` is read but never
 changed.
+
+## Credits
+
+Country flags are from [Twemoji](https://github.com/twitter/twemoji), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the font packaged by
+[country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill).

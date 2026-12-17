@@ -10,9 +10,9 @@
     <aside id="sidebar">
       <div class="side-head">
         <input id="search" type="search" placeholder="Search servers" aria-label="Search servers" spellcheck="false" autocomplete="off" />
-        <button id="add" class="icon" title="Add server" aria-label="Add server">+</button>
+        <button id="add" class="icon" title="Add" aria-label="Add server or category">+</button>
       </div>
-      <div id="servers" role="listbox" aria-label="Servers" tabindex="0"></div>
+      <div id="servers" role="tree" aria-multiselectable="true" aria-label="Servers" tabindex="0"></div>
       <div id="missing" class="side-note" hidden></div>
       <div class="side-foot"><button id="import" class="quiet">Import from PuTTY</button></div>
     </aside>

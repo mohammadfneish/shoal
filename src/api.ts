@@ -7,7 +7,16 @@ export interface Server {
   port: number
   user: string
   keyPath: string
-  group: string
+  category: string
+}
+
+export interface Category {
+  id: string
+  name: string
+  /** An emoji, a picture as a data: URL, or empty for the plain folder. */
+  icon: string
+  /** Empty for a top-level category. */
+  parent: string
 }
 
 export interface Prompt {
@@ -32,9 +41,17 @@ export interface Answer {
 }
 
 export const api = {
-  listServers: () => invoke<{ servers: Server[]; missingKeys: number }>('list_servers'),
+  library: () => invoke<{ categories: Category[]; servers: Server[]; missingKeys: number }>('library'),
   saveServer: (server: Server) => invoke<void>('save_server', { server }),
-  deleteServer: (id: string) => invoke<void>('delete_server', { id }),
+  deleteServers: (ids: string[]) => invoke<void>('delete_servers', { ids }),
+  /** Places the items just before `before`, or at the end when it is null. */
+  moveServers: (ids: string[], category: string, before: string | null) =>
+    invoke<void>('move_servers', { ids, category, before }),
+  saveCategory: (category: Category) => invoke<string>('save_category', { category }),
+  deleteCategory: (id: string) => invoke<void>('delete_category', { id }),
+  moveCategory: (id: string, parent: string, before: string | null) =>
+    invoke<void>('move_category', { id, parent, before }),
+  arrange: (ids: string[]) => invoke<void>('arrange', { ids }),
   forgetSecrets: (server: Server) => invoke<void>('forget_secrets', { server }),
   countPutty: () => invoke<number>('count_putty_sessions'),
   importPutty: (path: string | null) =>
