@@ -20,8 +20,6 @@ permissions:
 jobs:
   appstore:
     runs-on: macos-latest
-    env:
-      KEYCHAIN: ${{ runner.temp }}/appstore.keychain-db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,6 +61,7 @@ jobs:
           APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
         run: |
+          KEYCHAIN="$RUNNER_TEMP/appstore.keychain-db"
           password=$(openssl rand -hex 16)
           security create-keychain -p "$password" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
@@ -183,5 +182,5 @@ jobs:
       - name: Remove the keys
         if: always()
         run: |
-          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          security delete-keychain "$RUNNER_TEMP/appstore.keychain-db" 2>/dev/null || true
           rm -rf ~/.appstoreconnect src-tauri/macos/embedded.provisionprofile
