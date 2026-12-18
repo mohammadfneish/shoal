@@ -1,6 +1,6 @@
 [package]
 name = "shoal"
-version = "0.3.0"
+version = "0.4.0"
 description = "A light SSH client with tabs"
 edition = "2021"
 rust-version = "1.89"
@@ -27,6 +27,9 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native"] }
+# The OS TLS (SChannel on Windows, Security on macOS) and its root certificates: nothing to build.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

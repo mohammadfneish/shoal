@@ -167,6 +167,18 @@ class Job {
 /** Servers whose script has not ended yet. */
 export const running = () => jobs.filter((j) => !j.over).length
 
+/** What quitting would end, or '' when nothing is open. */
+export function whatEnds() {
+  const live = tabs.liveCount()
+  const scripts = running()
+  return [
+    live && tabs.sessionsEnd(live),
+    scripts && `A broadcast script has not finished on ${scripts} ${scripts === 1 ? 'server' : 'servers'}.`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 function pump() {
   const busy = jobs.filter((j) => j.state === 'running').length
   for (const j of jobs.filter((j) => j.state === 'waiting').slice(0, Math.max(0, AT_ONCE - busy))) j.start()

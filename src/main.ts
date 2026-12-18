@@ -5,6 +5,7 @@ import * as snippets from './snippets'
 import { onReload, reload, state } from './state'
 import * as tabs from './tabs'
 import * as tree from './tree'
+import './update'
 import { byId, confirmDialog, el, fail, menu } from './ui'
 import * as welcome from './welcome'
 
@@ -60,17 +61,12 @@ addEventListener('contextmenu', (e) => {
 
 let asking = false
 void getCurrentWindow().onCloseRequested(async (e) => {
-  const live = tabs.liveCount()
-  const scripts = broadcast.running()
-  if (!live && !scripts) return
+  const ends = broadcast.whatEnds()
+  if (!ends) return
   e.preventDefault()
   if (asking) return
   asking = true
-  const ends = [
-    live && tabs.sessionsEnd(live),
-    scripts && `A broadcast script has not finished on ${scripts} ${scripts === 1 ? 'server' : 'servers'}.`,
-  ]
-  const ok = await confirmDialog('Quit Shoal?', ends.filter(Boolean).join(' '), 'Quit')
+  const ok = await confirmDialog('Quit Shoal?', ends, 'Quit')
   asking = false
   if (ok) await getCurrentWindow().destroy()
 })

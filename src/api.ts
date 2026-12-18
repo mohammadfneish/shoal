@@ -42,6 +42,20 @@ export type SessionEvent =
   | { type: 'prompt'; id: number; prompt: Prompt }
   | { type: 'closed'; message: string; clean: boolean }
 
+export interface UpdateInfo {
+  version: string
+  /** `store`: the Microsoft Store or the App Store updates it. `dev`: a debug build. */
+  channel: 'direct' | 'store' | 'dev'
+  /** Windows replaces Shoal and restarts it; macOS only opens the download. */
+  installsInPlace: boolean
+}
+
+export interface Update {
+  version: string
+  notes: string
+  asset: { file: string; url: string; sha256: string; size: number }
+}
+
 export interface Answer {
   values: string[]
   remember: boolean
@@ -95,4 +109,14 @@ export const api = {
   ack: (session: string, bytes: number) => invoke<void>('ack', { session, bytes }),
   disconnect: (session: string) => invoke<void>('disconnect', { session }),
   answer: (id: number, answer: Answer | null) => invoke<void>('answer_prompt', { id, answer }),
+
+  updateInfo: () => invoke<UpdateInfo>('update_info'),
+  /** Null when Shoal is up to date. */
+  checkUpdate: () => invoke<Update | null>('check_update'),
+  /** Installs what the last check found. On Windows Shoal quits when the installer starts. */
+  installUpdate: (onProgress: (got: number, total: number) => void) => {
+    const progress = new Channel<[number, number]>()
+    progress.onmessage = ([got, total]) => onProgress(got, total)
+    return invoke<void>('install_update', { progress })
+  },
 }

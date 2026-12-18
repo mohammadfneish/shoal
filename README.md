@@ -70,6 +70,13 @@ The builds are not signed with a paid certificate. macOS blocks the first launch
 under System Settings → Privacy & Security → **Open Anyway**. Windows SmartScreen may show
 **More info → Run anyway**.
 
+## Updates and the Microsoft Store
+
+Copies installed from GitHub or the CDN look for a newer version 30 seconds after they start and
+then every 6 hours. On Windows they install it and restart; on a Mac they open the new `.dmg`.
+Publishing to the CDN and building the Microsoft Store package are described in
+[docs/store.md](docs/store.md). The privacy policy is [PRIVACY.md](PRIVACY.md).
+
 ## Tests
 
 `cargo test --lib` in `src-tauri` runs the unit tests. `tests/sshd.rs` runs the connection

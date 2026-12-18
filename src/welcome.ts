@@ -8,6 +8,7 @@ import { recent } from './recent'
 import { address, category, state } from './state'
 import * as tabs from './tabs'
 import { byId, el, isMac, toast } from './ui'
+import * as update from './update'
 
 const target = el('input', {
   type: 'text',
@@ -56,6 +57,23 @@ target.onkeydown = (e) => {
   if (e.key === 'Escape' && tabs.hasTabs()) tabs.showView('terminals')
 }
 
+const about = el('footer', { className: 'about' })
+void update.ready.then((i) => {
+  if (i.channel === 'store') {
+    about.replaceChildren(`Shoal ${i.version} · Updates come from ${isMac ? 'the App Store' : 'the Microsoft Store'}`)
+    return
+  }
+  const link = el('button', { className: 'link' }, 'Check for updates')
+  link.onclick = async () => {
+    link.disabled = true
+    link.textContent = 'Checking…'
+    await update.check(true)
+    link.disabled = false
+    link.textContent = 'Check for updates'
+  }
+  about.replaceChildren(`Shoal ${i.version} · `, link)
+})
+
 const key = (k: string) => (isMac ? `⌘${k}` : `Ctrl+Shift+${k}`)
 const SHORTCUTS: [string, string][] = [
   ['Find a server', key('O')],
@@ -99,6 +117,7 @@ byId('welcome').append(
         ...SHORTCUTS.map(([what, k]) => el('div', {}, el('dt', {}, what), el('dd', {}, el('kbd', {}, k)))),
       ),
     ),
+    about,
   ),
 )
 

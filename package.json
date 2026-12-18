@@ -1,12 +1,15 @@
 {
   "name": "shoal",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dist:store": "node scripts/dist-store.mjs",
+    "publish:windows": "node scripts/publish.mjs windows",
+    "publish:mac": "node scripts/publish.mjs mac"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

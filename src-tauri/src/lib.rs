@@ -4,6 +4,7 @@ pub mod secrets;
 pub mod snippets;
 pub mod ssh;
 pub mod store;
+pub mod update;
 
 use hostkeys::HostKeys;
 use serde::Serialize;
@@ -17,7 +18,7 @@ use std::{
 use store::{Category, Data, Server, Store};
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
-    Manager, State,
+    AppHandle, Manager, State,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
@@ -34,6 +35,9 @@ struct App {
     prompts: Arc<Prompts>,
     host_keys: HostKeys,
     live: Mutex<HashMap<String, Live>>,
+    /// The release the last check found. Only this one can be installed, so the page cannot
+    /// make Shoal download and run anything else.
+    found: Mutex<Option<update::Update>>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -247,14 +251,68 @@ fn answer_prompt(app: State<App>, id: u64, answer: Option<Answer>) {
     app.prompts.answer(id, answer);
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    channel: update::Channel,
+    /// Windows replaces the app and restarts it; macOS only opens the download.
+    installs_in_place: bool,
+}
+
+#[tauri::command]
+fn update_info(app: AppHandle) -> UpdateInfo {
+    UpdateInfo {
+        version: app.package_info().version.to_string(),
+        channel: update::channel(),
+        installs_in_place: update::INSTALLS_IN_PLACE,
+    }
+}
+
+#[tauri::command(async)]
+fn check_update(app: AppHandle, state: State<App>) -> Result<Option<update::Update>> {
+    let version = app.package_info().version.to_string();
+    let found = match update::channel() {
+        update::Channel::Store => None,
+        _ if update::is_dev_version(&version) => None,
+        _ => update::check(&version)?,
+    };
+    *state.found.lock().unwrap() = found.clone();
+    Ok(found)
+}
+
+/// Downloads and starts the release the last check found. On Windows Shoal then quits and the
+/// installer starts it again.
+#[tauri::command(async)]
+fn install_update(app: AppHandle, state: State<App>, progress: Channel<(u64, u64)>) -> Result<()> {
+    match update::channel() {
+        update::Channel::Store => return Err("This copy is updated by the store.".into()),
+        update::Channel::Dev if update::INSTALLS_IN_PLACE => {
+            return Err("A development build does not install updates.".into())
+        }
+        _ => {}
+    }
+    let found = state.found.lock().unwrap().clone().ok_or("Check for updates first.")?;
+    update::install(&found, |got, total| {
+        let _ = progress.send((got, total));
+    })?;
+    if update::INSTALLS_IN_PLACE {
+        app.exit(0);
+    }
+    Ok(())
+}
+
 /// The stock macOS menu binds Cmd+W to "close window", which would drop every
 /// session at once, and a Quit that skips the "sessions are open" question.
 #[cfg(target_os = "macos")]
 fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let quit = MenuItemBuilder::with_id("quit", "Quit Shoal").accelerator("Cmd+Q").build(app)?;
-    let main = SubmenuBuilder::new(app, "Shoal")
-        .about(Some(AboutMetadata::default()))
+    let mut main = SubmenuBuilder::new(app, "Shoal").about(Some(AboutMetadata::default()));
+    if update::channel() != update::Channel::Store {
+        main = main.text("check-updates", "Check for Updates…");
+    }
+    let main = main
         .separator()
         .hide()
         .hide_others()
@@ -286,6 +344,9 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.close();
             }
+        } else if event.id() == "check-updates" {
+            use tauri::Emitter;
+            let _ = app.emit("check-updates", ());
         }
     });
 
@@ -302,6 +363,7 @@ pub fn run() {
                     system: dirs::home_dir().map(|h| h.join(".ssh/known_hosts")),
                 },
                 live: Mutex::default(),
+                found: Mutex::default(),
             });
             Ok(())
         })
@@ -327,7 +389,10 @@ pub fn run() {
             resize,
             ack,
             disconnect,
-            answer_prompt
+            answer_prompt,
+            update_info,
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("could not start Shoal");
