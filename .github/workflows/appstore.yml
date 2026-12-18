@@ -113,8 +113,9 @@ jobs:
           if [ "$TEST" = true ]; then
             # Without a team there is no application identifier or provisioning profile;
             # the sandbox itself needs neither, so ad-hoc signing is enough to try it.
-            plutil -remove com.apple.application-identifier src-tauri/macos/appstore.entitlements
-            plutil -remove com.apple.developer.team-identifier src-tauri/macos/appstore.entitlements
+            # PlistBuddy, not plutil: plutil reads the dots in these keys as nesting.
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.application-identifier' \
+              -c 'Delete :com.apple.developer.team-identifier' src-tauri/macos/appstore.entitlements
             printf '{"bundle":{"macOS":{"signingIdentity":"-","files":{"embedded.provisionprofile":null}}}}' > "$RUNNER_TEMP/signing.json"
           else
             # Every upload needs a new build number; the run number always grows.
