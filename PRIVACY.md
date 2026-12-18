@@ -13,6 +13,9 @@ advertising and no tracking. The developer does not collect anything about you.
   but never changed.
 - **PuTTY sessions:** read from the Windows registry or a file only when you choose
   *Import from PuTTY*.
+- **Key files in the Mac App Store version:** the App Store's sandbox lets Shoal read a file you
+  choose only until it quits. That version therefore keeps a copy of each key file you choose,
+  in its own folder, readable by you only.
 
 ## Network connections
 
@@ -25,8 +28,9 @@ advertising and no tracking. The developer does not collect anything about you.
 
 ## Removing your data
 
-Uninstall Shoal and delete its data folder: `%APPDATA%\dev.shoal.client` on Windows or
-`~/Library/Application Support/dev.shoal.client` on macOS. Saved passwords appear in Credential
+Uninstall Shoal and delete its data folder: `%APPDATA%\dev.shoal.client` on Windows,
+`~/Library/Application Support/dev.shoal.client` on macOS, or
+`~/Library/Containers/dev.shoal.client` for the Mac App Store version. Saved passwords appear in Credential
 Manager or Keychain under the name `Shoal`.
 
 ## Contact

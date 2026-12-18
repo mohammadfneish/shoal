@@ -171,6 +171,8 @@ fn arrange<T: Item + Clone>(list: &mut [T], ids: &[String]) {
 pub struct Store {
     path: PathBuf,
     data: Data,
+    /// Set in the Mac App Store version: chosen key files are copied here. See `keep_key`.
+    keys: Option<PathBuf>,
 }
 
 impl Store {
@@ -185,7 +187,12 @@ impl Store {
             None => Data::default(),
         };
         data.normalize();
-        Ok(Self { path, data })
+        Ok(Self { path, data, keys: None })
+    }
+
+    /// Copies key files into `dir` from now on, when a server is saved or its key relinked.
+    pub fn keep_keys_in(&mut self, dir: PathBuf) {
+        self.keys = Some(dir);
     }
 
     pub fn data(&self) -> &Data {
@@ -200,6 +207,9 @@ impl Store {
     pub fn save_server(&mut self, mut server: Server) -> io::Result<()> {
         if server.id.is_empty() {
             server.id = new_id();
+        }
+        if let Some(dir) = &self.keys {
+            server.key_path = keep_key(&server.key_path, dir);
         }
         self.edit(|d| {
             match d.servers.iter_mut().find(|s| s.id == server.id) {
@@ -311,12 +321,16 @@ impl Store {
     /// This is how keys saved as `C:\keys\prod.ppk` are found again on a Mac.
     pub fn relink_keys(&mut self, folder: &Path) -> io::Result<usize> {
         let mut fixed = 0;
+        let keys = self.keys.clone();
         self.edit(|d| {
             for s in d.servers.iter_mut().filter(|s| s.key_missing()) {
                 let name = s.key_path.rsplit(['/', '\\']).next().unwrap_or_default();
                 let candidate = folder.join(name);
                 if !name.is_empty() && candidate.is_file() {
                     s.key_path = candidate.to_string_lossy().into_owned();
+                    if let Some(dir) = &keys {
+                        s.key_path = keep_key(&s.key_path, dir);
+                    }
                     fixed += 1;
                 }
             }
@@ -370,6 +384,50 @@ pub fn expand_home(path: &str) -> PathBuf {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(path),
     }
+}
+
+/// Copies a key file into `dir` and returns the copy's path. The Mac App Store version runs
+/// in a sandbox, where a file the user picked can be read only until Shoal quits; a copy in
+/// Shoal's own folder keeps working. A key that is already in `dir`, or that cannot be read
+/// now, keeps its path. A different key with the same name gets a number added.
+pub fn keep_key(path: &str, dir: &Path) -> String {
+    let source = expand_home(path);
+    if path.is_empty() || source.starts_with(dir) {
+        return path.into();
+    }
+    let Ok(bytes) = fs::read(&source) else { return path.into() };
+    if fs::create_dir_all(dir).is_err() {
+        return path.into();
+    }
+    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "key".into());
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (name.clone(), String::new()),
+    };
+    for n in 1.. {
+        let target = if n == 1 { dir.join(&name) } else { dir.join(format!("{stem}-{n}{ext}")) };
+        match fs::read(&target) {
+            Ok(existing) if existing == bytes => return target.to_string_lossy().into_owned(),
+            Ok(_) => continue,
+            Err(_) => {
+                return match write_private(&target, &bytes) {
+                    Ok(()) => target.to_string_lossy().into_owned(),
+                    Err(_) => path.into(),
+                }
+            }
+        }
+    }
+    unreachable!()
+}
+
+/// A private key must be readable by its owner only, or OpenSSH-style tools refuse it.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(bytes)
 }
 
 fn new_id() -> String {
@@ -442,6 +500,37 @@ mod tests {
         fs::write(&path, "{oops").unwrap();
         assert!(Store::open(path.clone()).unwrap().data().servers.is_empty());
         assert_eq!(fs::read_to_string(path.with_extension("json.corrupt")).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn kept_keys_are_copied_once_and_never_mixed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outside, keys) = (dir.path().join("picked"), dir.path().join("keys"));
+        fs::create_dir_all(outside.join("other")).unwrap();
+        fs::write(outside.join("id_ed25519"), "A").unwrap();
+        fs::write(outside.join("other/id_ed25519"), "B").unwrap();
+        let first = keep_key(&outside.join("id_ed25519").to_string_lossy(), &keys);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "A");
+        assert!(Path::new(&first).starts_with(&keys));
+        // The same key again: the same copy. Another key of that name: a second copy.
+        assert_eq!(keep_key(&outside.join("id_ed25519").to_string_lossy(), &keys), first);
+        let second = keep_key(&outside.join("other/id_ed25519").to_string_lossy(), &keys);
+        assert!(second.ends_with("id_ed25519-2"), "{second}");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "B");
+        // Kept already, unreadable or empty: the path stays as it is.
+        assert_eq!(keep_key(&first, &keys), first);
+        assert_eq!(keep_key("/nowhere/key.ppk", &keys), "/nowhere/key.ppk");
+        assert_eq!(keep_key("", &keys), "");
+
+        let mut store = Store::open(dir.path().join("servers.json")).unwrap();
+        store.keep_keys_in(keys.clone());
+        let picked = outside.join("deploy.ppk");
+        fs::write(&picked, "C").unwrap();
+        store.save_server(server("a", &picked.to_string_lossy())).unwrap();
+        let saved = &store.data().servers[0].key_path;
+        assert_eq!(Path::new(saved), keys.join("deploy.ppk"));
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(saved).unwrap().permissions()) & 0o777, 0o600);
     }
 
     #[test]

@@ -7,3 +7,5 @@ src-tauri/gen/
 # Secrets: upload keys and the Microsoft Store identity. Never commit.
 .env.publish
 .env.store
+# The Mac App Store provisioning profile; the App Store workflow writes it from a secret.
+src-tauri/macos/embedded.provisionprofile

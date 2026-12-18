@@ -95,14 +95,12 @@ Get-AppxPackage ShoalLocalTest | Remove-AppxPackage
 5. Start a submission:
    - **Packages:** upload the `.msix`.
    - **Pricing and availability:** Free.
-   - **Properties:** category *Developer tools*. Under the questions about restricted
-     capabilities, explain `runFullTrust`: "Shoal is a desktop SSH client (Tauri, Win32). It
-     needs full trust to open network connections to the user's own servers, read PuTTY
-     sessions from the registry and use Windows Credential Manager for saved passwords."
+   - **Properties:** category *Developer tools*. For the restricted capability `runFullTrust`,
+     paste the text from [store/microsoft/listing.md](../store/microsoft/listing.md).
    - **Age ratings:** fill in the questionnaire. There is no user-generated content, but
      the app has unrestricted network access.
-   - **Store listing:** a description, at least one screenshot (1366×768 or larger), and the
-     privacy policy URL
+   - **Store listing:** the text, screenshots and logos are in
+     [store/microsoft/](../store/microsoft/listing.md). The privacy policy URL is
      `https://github.com/mohammadfneish/shoal/blob/develop/PRIVACY.md`.
 6. **Submit for certification.** Review usually takes from one to a few days.
 

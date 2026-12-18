@@ -75,7 +75,9 @@ under System Settings → Privacy & Security → **Open Anyway**. Windows SmartS
 Copies installed from GitHub or the CDN look for a newer version 30 seconds after they start and
 then every 6 hours. On Windows they install it and restart; on a Mac they open the new `.dmg`.
 Publishing to the CDN and building the Microsoft Store package are described in
-[docs/store.md](docs/store.md). The privacy policy is [PRIVACY.md](PRIVACY.md).
+[docs/store.md](docs/store.md), the Mac App Store in [docs/appstore.md](docs/appstore.md). The
+listing text, screenshots and logos for both stores are in [store/](store/). The privacy policy
+is [PRIVACY.md](PRIVACY.md).
 
 ## Tests
 

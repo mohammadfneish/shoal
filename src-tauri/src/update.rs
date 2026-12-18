@@ -82,13 +82,15 @@ fn is_store_copy() -> bool {
     status != APPMODEL_ERROR_NO_PACKAGE
 }
 
-/// The App Store puts a receipt in the bundle: Shoal.app/Contents/_MASReceipt/receipt.
+/// The App Store build is made with SHOAL_APP_STORE set (see .github/workflows/appstore.yml),
+/// so it never updates itself, even before the store adds its receipt to the bundle
+/// (Shoal.app/Contents/_MASReceipt/receipt), as in App Review and TestFlight.
 #[cfg(target_os = "macos")]
 fn is_store_copy() -> bool {
-    std::env::current_exe()
+    let receipt = std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("_MASReceipt/receipt")))
-        .is_some_and(|r| r.exists())
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("_MASReceipt/receipt")));
+    option_env!("SHOAL_APP_STORE").is_some_and(|v| !v.is_empty()) || receipt.is_some_and(|r| r.exists())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

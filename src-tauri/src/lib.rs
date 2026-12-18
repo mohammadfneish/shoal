@@ -353,8 +353,14 @@ pub fn run() {
     builder
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
+            let mut store = Store::open(dir.join("servers.json"))?;
+            // The Mac App Store version is sandboxed: a key file the user picked is readable
+            // only until Shoal quits, so Shoal keeps its own copy.
+            if std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some() {
+                store.keep_keys_in(dir.join("keys"));
+            }
             app.manage(App {
-                store: Mutex::new(Store::open(dir.join("servers.json"))?),
+                store: Mutex::new(store),
                 snippets: Mutex::new(Snippets::new(dir.join("snippets.json"))),
                 secrets: Arc::default(),
                 prompts: Arc::default(),

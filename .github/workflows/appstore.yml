@@ -1,0 +1,187 @@
+name: Mac App Store build
+
+# Builds the sandboxed, signed Shoal.pkg for the Mac App Store and, if asked, uploads it to
+# App Store Connect. The secrets it needs are listed in docs/appstore.md.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the build to App Store Connect
+        type: boolean
+        default: false
+      test:
+        description: Test only, no Apple certificates needed - build the sandboxed app unsigned and check that it starts (cannot be uploaded)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  appstore:
+    runs-on: macos-latest
+    env:
+      KEYCHAIN: ${{ runner.temp }}/appstore.keychain-db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: npm ci
+      - run: cargo test --lib
+        working-directory: src-tauri
+
+      - name: Check the secrets
+        if: ${{ !inputs.test }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          need="APPLE_TEAM_ID APPLE_DISTRIBUTION_P12 APPLE_INSTALLER_P12 APPLE_P12_PASSWORD APPLE_PROVISIONING_PROFILE"
+          [ "$UPLOAD" = true ] && need="$need APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY"
+          missing=0
+          for name in $need; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name is not set (see docs/appstore.md)"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Import the signing certificates
+        if: ${{ !inputs.test }}
+        env:
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+        run: |
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$password" "$KEYCHAIN"
+          # Apple's intermediate certificate, so the signatures chain up to Apple.
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr.cer"
+          security import "$RUNNER_TEMP/wwdr.cer" -k "$KEYCHAIN"
+          echo "$APPLE_DISTRIBUTION_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
+          echo "$APPLE_INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          for p12 in app installer; do
+            security import "$RUNNER_TEMP/$p12.p12" -k "$KEYCHAIN" -P "$APPLE_P12_PASSWORD" \
+              -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/security
+          done
+          rm -f "$RUNNER_TEMP"/*.p12 "$RUNNER_TEMP/wwdr.cer"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          identities=$(security find-identity -v -p basic "$KEYCHAIN")
+          app=$(echo "$identities" | grep -oE '"(Apple Distribution|3rd Party Mac Developer Application): [^"]+"' | head -1 | tr -d '"')
+          installer=$(echo "$identities" | grep -oE '"3rd Party Mac Developer Installer: [^"]+"' | head -1 | tr -d '"')
+          [ -n "$app" ] || { echo "::error::APPLE_DISTRIBUTION_P12 holds no Apple Distribution certificate with its key"; exit 1; }
+          [ -n "$installer" ] || { echo "::error::APPLE_INSTALLER_P12 holds no Mac Installer Distribution certificate with its key"; exit 1; }
+          echo "Signing the app as: $app"
+          echo "Signing the package as: $installer"
+          echo "APP_IDENTITY=$app" >> "$GITHUB_ENV"
+          echo "INSTALLER_IDENTITY=$installer" >> "$GITHUB_ENV"
+
+      - name: Add the provisioning profile and the team ID
+        if: ${{ !inputs.test }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: |
+          profile=src-tauri/macos/embedded.provisionprofile
+          echo "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$profile"
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$RUNNER_TEMP/profile.plist")
+          if [ "$app_id" != "$APPLE_TEAM_ID.dev.shoal.client" ]; then
+            echo "::error::The provisioning profile is for $app_id, not $APPLE_TEAM_ID.dev.shoal.client"
+            exit 1
+          fi
+          sed -i '' "s/TEAM_ID/$APPLE_TEAM_ID/g" src-tauri/macos/appstore.entitlements
+
+      - name: Build
+        env:
+          TEST: ${{ inputs.test }}
+          # Compiled in: this copy never updates itself (see src-tauri/src/update.rs).
+          SHOAL_APP_STORE: "1"
+        run: |
+          if [ "$TEST" = true ]; then
+            # Without a team there is no application identifier or provisioning profile;
+            # the sandbox itself needs neither, so ad-hoc signing is enough to try it.
+            plutil -remove com.apple.application-identifier src-tauri/macos/appstore.entitlements
+            plutil -remove com.apple.developer.team-identifier src-tauri/macos/appstore.entitlements
+            printf '{"bundle":{"macOS":{"signingIdentity":"-","files":{"embedded.provisionprofile":null}}}}' > "$RUNNER_TEMP/signing.json"
+          else
+            # Every upload needs a new build number; the run number always grows.
+            printf '{"bundle":{"macOS":{"signingIdentity":"%s","bundleVersion":"%s"}}}' \
+              "$APP_IDENTITY" "${{ github.run_number }}" > "$RUNNER_TEMP/signing.json"
+          fi
+          npm run tauri build -- --target universal-apple-darwin \
+            --config src-tauri/tauri.appstore.conf.json --config "$RUNNER_TEMP/signing.json"
+
+      - name: Start the sandboxed app
+        if: ${{ inputs.test }}
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Shoal.app
+          codesign -d --entitlements - "$app"
+          lipo -archs "$app/Contents/MacOS/shoal"
+          open "$app"
+          sleep 20
+          pgrep -lx shoal || { echo "::error::Shoal did not stay running in the sandbox"; log show --last 2m --predicate 'process == "shoal" OR sender == "Sandbox"' | tail -50; exit 1; }
+          test -d ~/Library/Containers/dev.shoal.client || { echo "::error::Shoal is not running in the sandbox (no container)"; exit 1; }
+          echo "Running in the sandbox; its container:"
+          find ~/Library/Containers/dev.shoal.client/Data -maxdepth 4 -type d | head -20
+          screencapture -x "$RUNNER_TEMP/sandboxed.png" || true
+          pkill -x shoal || true
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.test }}
+        with:
+          name: shoal-appstore-test
+          path: ${{ runner.temp }}/sandboxed.png
+          if-no-files-found: ignore
+
+      - name: Package and check
+        if: ${{ !inputs.test }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Shoal.app
+          pkg="Shoal_${version}_appstore.pkg"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --entitlements - "$app"
+          test -f "$app/Contents/embedded.provisionprofile"
+          lipo -archs "$app/Contents/MacOS/shoal"
+          productbuild --sign "$INSTALLER_IDENTITY" --component "$app" /Applications "$pkg"
+          pkgutil --check-signature "$pkg"
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.test }}
+        with:
+          name: shoal-appstore
+          path: ${{ env.PKG }}
+          if-no-files-found: error
+
+      - name: Upload to App Store Connect
+        if: ${{ inputs.upload && !inputs.test }}
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$KEY" > ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+          xcrun altool --validate-app -f "$PKG" -t macos --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+          xcrun altool --upload-app -f "$PKG" -t macos --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+
+      - name: Remove the keys
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -rf ~/.appstoreconnect src-tauri/macos/embedded.provisionprofile
