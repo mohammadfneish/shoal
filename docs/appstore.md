@@ -1,9 +1,13 @@
 # Mac App Store
 
-The App Store version is built and uploaded by the **Mac App Store build** workflow on GitHub
-([.github/workflows/appstore.yml](../.github/workflows/appstore.yml)). No Mac is needed: you
-make the certificates on Windows and store them as GitHub secrets. The workflow runs only
-when you start it.
+There are two ways to build the App Store version:
+
+- **On GitHub:** the **Mac App Store build** workflow
+  ([.github/workflows/appstore.yml](../.github/workflows/appstore.yml)). No Mac is needed: you
+  make the certificates on Windows and store them as GitHub secrets. The workflow runs only
+  when you start it. This is covered in steps 1 to 8.
+- **On your Mac:** [scripts/build-appstore.sh](../scripts/build-appstore.sh), with the
+  certificates in your keychain. See [Building on your Mac](#building-on-your-mac).
 
 ## How the App Store version differs
 
@@ -126,8 +130,9 @@ Connect** ticked. The workflow:
 The signed `.pkg` is also kept as the run's `shoal-appstore` artifact.
 
 App Store Connect needs 15 to 30 minutes to process a build. After that, it shows under the
-app's **TestFlight** tab and can be added to a version. Each run gets a new build number (the
-run number), so you can upload the same version again after a rejection.
+app's **TestFlight** tab and can be added to a version. The run number is the build number. It
+grows with each run, as Apple requires for Mac apps, so you can upload the same version again
+after a rejection.
 
 To check the sandbox without any of the secrets, run the workflow with **Test only** ticked.
 It builds the sandboxed app unsigned, starts it on the Mac runner and checks that it runs inside
@@ -146,3 +151,88 @@ For each new version:
 2. Run the workflow with **Upload** ticked.
 3. In App Store Connect, add a new version with the **+** next to *macOS App*.
 4. Choose the new build and submit.
+
+## Building on your Mac
+
+The script does the same as the workflow, with the certificates in your login keychain. You
+still need steps 1, 3 and 4. Step 5 (the upload key) and step 6 (the GitHub secrets) are not
+needed, because you upload with Apple's Transporter app.
+
+### Once: the tools
+
+1. **Xcode command line tools:** `xcode-select --install`.
+2. **Node 22:** from [nodejs.org](https://nodejs.org), or with Homebrew: `brew install node@22`.
+3. **Rust:**
+   ```sh
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+   The script adds the Intel and Apple silicon targets itself.
+4. **Transporter** from the Mac App Store, signed in with your Apple ID.
+5. The code: `git clone https://github.com/mohammadfneish/shoal.git && cd shoal && npm ci`
+
+### Once: the certificates
+
+Choose one of these:
+
+- **On the Mac:** open Xcode → **Settings → Accounts**, add your Apple ID, choose the team and
+  click **Manage Certificates**. With **+** add **Apple Distribution**, then **Mac Installer
+  Distribution**.
+- **Made on Windows (step 2):** copy `distribution.p12` and `installer.p12` to the Mac and
+  double-click each. Enter their password, and Keychain Access adds them to the login keychain.
+
+Check that both are there, each with its key:
+
+```sh
+security find-identity -v -p basic | grep -E 'Apple Distribution|3rd Party Mac Developer'
+```
+
+You should see one `Apple Distribution: …` line and one `3rd Party Mac Developer Installer: …`
+line. If the Installer line is missing, the certificate has no key: make it again from the
+same keychain or the same CSR.
+
+Download the provisioning profile from step 3, for example to
+`~/Downloads/Shoal_App_Store.provisionprofile`.
+
+### Each release
+
+```sh
+git pull
+npm ci
+scripts/build-appstore.sh --team ABCDE12345 \
+  --profile ~/Downloads/Shoal_App_Store.provisionprofile --build 1
+```
+
+- `--team` is your team ID from step 1.
+- `--build` is the build number. For a Mac app, Apple wants it higher than every build
+  uploaded before, of any version, so start at 1 and count up with each upload.
+- If you also upload from GitHub, stay above the run numbers there, because the workflow uses
+  the run number as the build number.
+
+The script:
+
+1. checks that the profile belongs to your team and `dev.shoal.client`;
+2. finds both certificates in your keychain;
+3. builds a universal app with the sandbox settings and signs it;
+4. packs and signs `src-tauri/target/appstore/Shoal_<version>_appstore.pkg`.
+
+The repository's entitlements file keeps `TEAM_ID`; your team ID is only written to a
+temporary copy.
+
+To upload, open **Transporter**, drag the `.pkg` in and click **Deliver**. After 15 to 30
+minutes, the build appears in App Store Connect. From there, continue with step 8.
+
+### Trying the sandbox first
+
+```sh
+scripts/build-appstore.sh --test
+```
+
+This needs no Apple account and no certificates. It builds the sandboxed app with an ad-hoc
+signature, starts it, and checks that it runs inside the sandbox. Quit any open Shoal first.
+Then try it yourself: open a server, choose a key file, quit, start it again and check that the
+key still works. The test app is at
+`src-tauri/target/universal-apple-darwin/release/bundle/macos/Shoal.app`. It cannot be uploaded.
+
+The App Store version and the `.dmg` version share the name `dev.shoal.client`, but they keep
+separate data (see [How the App Store version differs](#how-the-app-store-version-differs)).
+Testing one does not change the other.
