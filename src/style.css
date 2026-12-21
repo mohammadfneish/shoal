@@ -16,7 +16,38 @@
   --accent: #7fe3d0;
   --accent-ink: #0c2420;
   --danger: #f08c84;
+  --danger-ink: #2b0d0a;
+  --warn: #e3c07a;
+  --hover: #1e292e;
+  --selected: #253439;
+  /* Accent-tinted fills: drop targets, counts, pressed buttons. */
+  --tint: #1f4a48;
+  --edge-hover: #46585f;
+  --placeholder: #71838a;
+  --backdrop: rgb(10 15 17 / 0.6);
+  --shadow: rgb(0 0 0 / 0.4);
   --mono: 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
+}
+:root.light {
+  color-scheme: light;
+  --term: #ffffff;
+  --side: #f1f5f6;
+  --raised: #ffffff;
+  --line: #d6e0e3;
+  --text: #1b2a30;
+  --dim: #5b6d74;
+  --accent: #0e8576;
+  --accent-ink: #ffffff;
+  --danger: #c8443a;
+  --danger-ink: #ffffff;
+  --warn: #a8650b;
+  --hover: #e3ebee;
+  --selected: #d5e3e7;
+  --tint: #d3efea;
+  --edge-hover: #a3b5bb;
+  --placeholder: #8a9a9f;
+  --backdrop: rgb(27 42 48 / 0.3);
+  --shadow: rgb(27 42 48 / 0.18);
 }
 
 * {
@@ -54,7 +85,7 @@ button {
   background: var(--raised);
 }
 button:hover {
-  border-color: #46585f;
+  border-color: var(--edge-hover);
 }
 button:disabled {
   opacity: 0.5;
@@ -73,7 +104,7 @@ button.primary {
 button.danger {
   border-color: transparent;
   background: var(--danger);
-  color: #2b0d0a;
+  color: var(--danger-ink);
   font-weight: 600;
 }
 button.icon,
@@ -132,7 +163,7 @@ textarea {
 }
 textarea::placeholder,
 input::placeholder {
-  color: #71838a;
+  color: var(--placeholder);
 }
 input[type='checkbox'] {
   accent-color: var(--accent);
@@ -147,8 +178,37 @@ input[type='checkbox'] {
   border-right: 1px solid var(--line);
   background: var(--side);
 }
-.no-side #sidebar {
+.no-side #sidebar,
+.no-side #side-edge {
   display: none;
+}
+/* Drag handle on the sidebar's right edge. It overlaps the border so it is easy to catch. */
+#side-edge {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  width: 7px;
+  margin: 0 -4px 0 -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+#side-edge::after {
+  position: absolute;
+  inset: 0 2px;
+  content: '';
+  transition: background 0.15s;
+}
+#side-edge:hover::after,
+#side-edge:focus-visible::after,
+#side-edge.dragging::after {
+  background: var(--accent);
+}
+#side-edge:focus-visible {
+  outline: none;
+}
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .side-head {
   display: flex;
@@ -173,7 +233,7 @@ input[type='checkbox'] {
   border-radius: 6px;
 }
 .category:hover {
-  background: #1e292e;
+  background: var(--hover);
 }
 .category::before {
   content: '▾';
@@ -232,7 +292,7 @@ input[type='checkbox'] {
 }
 .category.into,
 #servers.into {
-  background: #1f4a48;
+  background: var(--tint);
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 .before::after,
@@ -260,10 +320,10 @@ input[type='checkbox'] {
   border-radius: 6px;
 }
 .server:hover {
-  background: #1e292e;
+  background: var(--hover);
 }
 .server[aria-selected='true'] {
-  background: #253439;
+  background: var(--selected);
 }
 .server .name,
 .server .host {
@@ -284,7 +344,7 @@ input[type='checkbox'] {
   min-width: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: #1f4a48;
+  background: var(--tint);
   color: var(--accent);
   font-size: 11px;
   line-height: 18px;
@@ -367,7 +427,7 @@ main {
   align-items: center;
 }
 #tabbar button[aria-pressed='true'] {
-  background: #1f4a48;
+  background: var(--tint);
   color: var(--accent);
 }
 #tabs::-webkit-scrollbar {
@@ -409,14 +469,14 @@ main {
   background: var(--accent);
 }
 .tab[data-state='connecting'] .dot {
-  background: #e3c07a;
+  background: var(--warn);
 }
 .tab[data-state='closed'] .dot {
   background: none;
   box-shadow: inset 0 0 0 1.5px var(--dim);
 }
 .tab.asks {
-  color: #e3c07a;
+  color: var(--warn);
 }
 .tab.asks .title::after {
   content: ' needs an answer';
@@ -505,6 +565,12 @@ kbd {
 }
 .glyph.waves {
   --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='1.2'/%3E%3Cpath d='M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3 13A7 7 0 0 1 3 3M13 3a7 7 0 0 1 0 10'/%3E%3C/svg%3E");
+}
+.glyph.theme {
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='3'/%3E%3Cpath d='M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9'/%3E%3C/svg%3E");
+}
+.light .glyph.theme {
+  --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.2 9.6A5.6 5.6 0 1 1 6.4 2.8a4.4 4.4 0 0 0 6.8 6.8z'/%3E%3C/svg%3E");
 }
 .glyph.code {
   --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4'/%3E%3C/svg%3E");
@@ -823,7 +889,7 @@ h3 {
   color: var(--danger);
 }
 .result[data-state='running'] .dot {
-  background: #e3c07a;
+  background: var(--warn);
 }
 .result[data-state='failed'] .dot {
   background: var(--danger);
@@ -879,7 +945,7 @@ dialog .script {
   justify-content: center;
   overflow: auto;
   padding: 20px;
-  background: rgb(10 15 17 / 0.6);
+  background: var(--backdrop);
 }
 .card,
 dialog {
@@ -902,7 +968,7 @@ dialog {
   width: 440px;
 }
 dialog::backdrop {
-  background: rgb(10 15 17 / 0.6);
+  background: var(--backdrop);
 }
 h2 {
   margin: 0 0 8px;
@@ -1025,7 +1091,7 @@ label.check {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--raised);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 .menu button {
   display: block;
@@ -1060,7 +1126,7 @@ label.check {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--raised);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 .update p {
   margin: 0;
@@ -1098,6 +1164,6 @@ label.check {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--raised);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  box-shadow: 0 8px 24px var(--shadow);
   transform: translateX(-50%);
 }

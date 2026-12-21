@@ -61,6 +61,11 @@ function heading(c: Category, depth: number, count: number, open: boolean) {
     el('span', { className: 'total' }, String(count)),
     more,
   )
+  // A long name is cut off; show it whole on hover then, and only then.
+  h.onpointerenter = () => {
+    const name = h.querySelector<HTMLElement>('.name')!
+    h.title = name.scrollWidth > name.clientWidth ? c.name : ''
+  }
   h.dataset.category = c.id
   h.ariaExpanded = String(open)
   indent(h, depth)
@@ -95,7 +100,7 @@ function row(s: Server, depth: number) {
   const more = el('button', { className: 'edit', title: 'More', ariaLabel: `More for ${s.name}`, tabIndex: -1 }, '⋯')
   const r = el(
     'div',
-    { className: 'server', role: 'treeitem', title: `${address(s)}\nDouble-click to connect` },
+    { className: 'server', role: 'treeitem', title: `${s.name}\n${address(s)}\nDouble-click to connect` },
     el('span', { className: 'name' }, s.name),
     el('span', { className: 'host' }, s.host),
     open > 0 && openCount(open),

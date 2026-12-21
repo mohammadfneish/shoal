@@ -8,39 +8,71 @@ import * as forms from './forms'
 import { promptForm } from './prompt'
 import { noteRecent } from './recent'
 import { address, DEFAULT, sameServer } from './state'
+import { onTheme, theme } from './theme'
 import { byId, confirmDialog, el, fail, isMac, menu } from './ui'
 
 type State = 'connecting' | 'connected' | 'closed'
 export type View = 'terminals' | 'welcome' | 'broadcast'
 
-const theme = {
-  background: '#0f1518',
-  foreground: '#d3dde0',
-  cursor: '#7fe3d0',
-  cursorAccent: '#0f1518',
-  selectionBackground: '#2c5560',
-  black: '#1b2429',
-  red: '#e8776f',
-  green: '#8fcf8a',
-  yellow: '#e3c07a',
-  blue: '#74aee6',
-  magenta: '#c89be0',
-  cyan: '#6fcfc4',
-  white: '#c9d4d7',
-  brightBlack: '#6b7d84',
-  brightRed: '#ff9a91',
-  brightGreen: '#b0e6a8',
-  brightYellow: '#f5d999',
-  brightBlue: '#9bc8f5',
-  brightMagenta: '#dfbaf2',
-  brightCyan: '#98e8de',
-  brightWhite: '#f2f7f8',
+/** Terminal colours for each theme. The light set darkens the ANSI colours to stay readable on white. */
+const palettes = {
+  dark: {
+    background: '#0f1518',
+    foreground: '#d3dde0',
+    cursor: '#7fe3d0',
+    cursorAccent: '#0f1518',
+    selectionBackground: '#2c5560',
+    black: '#1b2429',
+    red: '#e8776f',
+    green: '#8fcf8a',
+    yellow: '#e3c07a',
+    blue: '#74aee6',
+    magenta: '#c89be0',
+    cyan: '#6fcfc4',
+    white: '#c9d4d7',
+    brightBlack: '#6b7d84',
+    brightRed: '#ff9a91',
+    brightGreen: '#b0e6a8',
+    brightYellow: '#f5d999',
+    brightBlue: '#9bc8f5',
+    brightMagenta: '#dfbaf2',
+    brightCyan: '#98e8de',
+    brightWhite: '#f2f7f8',
+  },
+  light: {
+    background: '#ffffff',
+    foreground: '#1b2a30',
+    cursor: '#0e8576',
+    cursorAccent: '#ffffff',
+    selectionBackground: '#b8e2da',
+    black: '#1b2a30',
+    red: '#c0392b',
+    green: '#2f8a3c',
+    yellow: '#946200',
+    blue: '#1f68b5',
+    magenta: '#8a3fa8',
+    cyan: '#0f827c',
+    white: '#6e7c82',
+    brightBlack: '#56666c',
+    brightRed: '#d9503f',
+    brightGreen: '#3a9c4a',
+    brightYellow: '#a87600',
+    brightBlue: '#2f7fcc',
+    brightMagenta: '#9f55bd',
+    brightCyan: '#14958e',
+    brightWhite: '#8a979c',
+  },
 }
 
 const DEFAULT_FONT = isMac ? 13 : 14
 let fontSize = Number(localStorage.getItem('fontSize')) || DEFAULT_FONT
 
 const tabs: Tab[] = []
+// Open terminals change colour with the rest of the window. Runs once now, with no tabs yet.
+onTheme((t) => {
+  for (const tab of tabs) tab.term.options.theme = palettes[t]
+})
+
 /** The tab to go back to. It may be behind another view; see `visible`. */
 let active: Tab | null = null
 let view: View = 'terminals'
@@ -55,7 +87,7 @@ class Tab {
   readonly pane = el('div', { className: 'pane' })
   readonly screen = el('div', { className: 'screen' })
   readonly term = new Terminal({
-    theme,
+    theme: palettes[theme()],
     fontSize,
     fontFamily: isMac ? 'SF Mono, Menlo, monospace' : 'Cascadia Mono, Consolas, monospace',
     scrollback: 10000,
@@ -285,7 +317,7 @@ export function openTab(server: Server) {
   while (used.includes(n)) n++
   const tab = new Tab(server, n)
   tab.title.textContent = n > 1 ? `${server.name} (${n})` : server.name
-  tab.button.title = address(server)
+  tab.button.title = `${tab.title.textContent}\n${address(server)}`
   tabs.push(tab)
   tab.mount()
   activate(tab)
@@ -363,6 +395,7 @@ export function refreshServers(servers: Server[]) {
     if (!s) continue
     t.server = s
     t.title.textContent = t.number > 1 ? `${s.name} (${t.number})` : s.name
+    t.button.title = `${t.title.textContent}\n${address(s)}`
   }
 }
 

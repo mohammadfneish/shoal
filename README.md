@@ -27,6 +27,9 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
   them, or right-click to open, move or delete them all. To sort a long list quickly, search,
   click a result, press Ctrl+A, then right-click and choose **Move to…**
 - **Copy and paste** work as in PuTTY: selecting copies, right-click pastes.
+- **Light or dark:** the sun and moon button at the right of the tab bar switches the theme.
+- **Wider or narrower server list:** drag its right edge. Double-click the edge to go back to the
+  usual width. Long names are shown in full when you point at them.
 - **Keys:** `.ppk` (versions 2 and 3), OpenSSH and PEM files work directly. Keys held by
   Pageant or an SSH agent are used too.
 - **Passphrases and passwords** are kept in memory until you quit. Tick the box in the

@@ -1,9 +1,12 @@
+// First, so that the page never shows the other theme while it loads.
+import { onTheme, toggleTheme } from './theme'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import * as broadcast from './broadcast'
 import * as forms from './forms'
 import * as snippets from './snippets'
 import { onReload, reload, state } from './state'
 import * as tabs from './tabs'
+import './sidebar'
 import * as tree from './tree'
 import './update'
 import { byId, confirmDialog, el, fail, menu } from './ui'
@@ -54,6 +57,11 @@ byId('new').onclick = () => {
   welcome.focus()
 }
 byId('import').onclick = () => void forms.importDialog()
+const themeButton = byId('theme-toggle')
+onTheme((t) => {
+  themeButton.title = themeButton.ariaLabel = t === 'light' ? 'Switch to the dark theme' : 'Switch to the light theme'
+})
+themeButton.onclick = toggleTheme
 byId('toggle').onclick = () => document.body.classList.toggle('no-side')
 addEventListener('contextmenu', (e) => {
   if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault()
