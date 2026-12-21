@@ -256,7 +256,7 @@ fn answer_prompt(app: State<App>, id: u64, answer: Option<Answer>) {
 struct UpdateInfo {
     version: String,
     channel: update::Channel,
-    /// Windows replaces the app and restarts it; macOS only opens the download.
+    /// Windows and a Linux AppImage replace the app and restart it; otherwise the download opens.
     installs_in_place: bool,
 }
 
@@ -265,7 +265,7 @@ fn update_info(app: AppHandle) -> UpdateInfo {
     UpdateInfo {
         version: app.package_info().version.to_string(),
         channel: update::channel(),
-        installs_in_place: update::INSTALLS_IN_PLACE,
+        installs_in_place: update::installs_in_place(),
     }
 }
 
@@ -287,7 +287,7 @@ fn check_update(app: AppHandle, state: State<App>) -> Result<Option<update::Upda
 fn install_update(app: AppHandle, state: State<App>, progress: Channel<(u64, u64)>) -> Result<()> {
     match update::channel() {
         update::Channel::Store => return Err("This copy is updated by the store.".into()),
-        update::Channel::Dev if update::INSTALLS_IN_PLACE => {
+        update::Channel::Dev if update::installs_in_place() => {
             return Err("A development build does not install updates.".into())
         }
         _ => {}
@@ -296,7 +296,7 @@ fn install_update(app: AppHandle, state: State<App>, progress: Channel<(u64, u64
     update::install(&found, |got, total| {
         let _ = progress.send((got, total));
     })?;
-    if update::INSTALLS_IN_PLACE {
+    if update::installs_in_place() {
         app.exit(0);
     }
     Ok(())

@@ -34,6 +34,10 @@ sha2 = "0.11"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Saved passwords on Linux: the Secret Service (GNOME Keyring, KWallet), through libdbus.
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
 [dev-dependencies]
 tempfile = "3"
 

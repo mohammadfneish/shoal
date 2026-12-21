@@ -5,7 +5,7 @@
 import { listen } from '@tauri-apps/api/event'
 import { api, type Update, type UpdateInfo } from './api'
 import * as broadcast from './broadcast'
-import { confirmDialog, el, toast } from './ui'
+import { confirmDialog, el, isMac, toast } from './ui'
 
 const FIRST_CHECK = 30_000
 const EVERY = 6 * 60 * 60_000
@@ -45,7 +45,9 @@ function offer(update: Update) {
   const status = el('span', { className: 'status' })
   const how = inPlace
     ? 'Shoal closes, updates and opens again.'
-    : 'The disk image opens in your browser. Drag Shoal into Applications to replace this copy.'
+    : isMac
+      ? 'The disk image opens in your browser. Drag Shoal into Applications to replace this copy.'
+      : 'The new package opens in your browser. Install it as you installed this one.'
   card.replaceChildren(
     el('strong', {}, `Shoal ${update.version} is available`),
     el('p', {}, `You have ${info?.version}. ${how}`),

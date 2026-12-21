@@ -2,7 +2,7 @@
 // Publishes the Shoal installer of one OS to the DigitalOcean Space that the app's update check
 // reads, the same way Remote Connection is published:
 //
-//   node scripts/publish.mjs <windows|mac> [options] [FILE...]
+//   node scripts/publish.mjs <windows|mac|linux> [options] [FILE...]
 //
 // Without FILEs it takes this version's installer from src-tauri/target. The FIRST file is the
 // manifest's main download; all files are listed under `assets`. Writes and uploads
@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = path.join(ROOT, 'src-tauri', 'target')
 const OUT = path.join(TARGET, 'publish')
-const OS_LIST = ['windows', 'mac']
+const OS_LIST = ['windows', 'mac', 'linux']
 
 function usage(message) {
   if (message) console.error(`error: ${message}\n`)
@@ -40,7 +40,7 @@ function usage(message) {
 // ---- arguments
 const argv = process.argv.slice(2)
 const os = argv.shift()
-if (!OS_LIST.includes(os)) usage('first argument must be windows or mac')
+if (!OS_LIST.includes(os)) usage('first argument must be windows, mac or linux')
 
 const opts = { notes: '', env: process.env.SHOAL_PUBLISH_ENV || path.join(ROOT, '.env.publish'), force: false, dryRun: false }
 const files = []
@@ -63,16 +63,27 @@ if (!files.length) {
   const expected = {
     windows: [path.join(TARGET, 'release', 'bundle', 'nsis', `Shoal_${version}_x64-setup.exe`)],
     mac: [path.join(TARGET, 'universal-apple-darwin', 'release', 'bundle', 'dmg', `Shoal_${version}_universal.dmg`)],
+    // The AppImage first: it is the main download, and the one Shoal can update in place.
+    linux: [
+      path.join(TARGET, 'release', 'bundle', 'appimage', `Shoal_${version}_amd64.AppImage`),
+      path.join(TARGET, 'release', 'bundle', 'deb', `Shoal_${version}_amd64.deb`),
+      path.join(TARGET, 'release', 'bundle', 'rpm', `Shoal-${version}-1.x86_64.rpm`),
+    ],
   }[os]
   files.push(...expected.filter((f) => fs.existsSync(f)))
   if (!files.length) {
-    const hint = os === 'mac' ? ' Download the shoal-macOS artifact of the build workflow and pass the .dmg as FILE.' : ' Run npm run tauri build first.'
+    const hint = {
+      windows: ' Run npm run tauri build first.',
+      mac: ' Download the shoal-macOS artifact of the build workflow and pass the .dmg as FILE.',
+      linux: ' Download the shoal-Linux artifact of the build workflow and pass its files, the AppImage first.',
+    }[os]
     usage(`no ${os} installer for ${version} (expected ${expected.map((f) => path.relative(ROOT, f)).join(', ')}).${hint}`)
   }
 }
 for (const f of files) if (!fs.existsSync(f)) usage(`missing file: ${f}`)
 for (const f of files) {
-  if (!path.basename(f).includes(`_${version}_`)) usage(`${path.basename(f)} is not version ${version} (from tauri.conf.json)`)
+  const name = path.basename(f)
+  if (!name.includes(`_${version}_`) && !name.includes(`-${version}-`)) usage(`${name} is not version ${version} (from tauri.conf.json)`)
 }
 
 // ---- credentials (never printed)

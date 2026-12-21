@@ -1,6 +1,6 @@
 # Shoal
 
-A light SSH client with tabs, for Windows and macOS. Open many servers at once, or the
+A light SSH client with tabs, for Windows, macOS and Linux. Open many servers at once, or the
 same server in several tabs, and bring your saved sessions over from PuTTY.
 
 ## Using it
@@ -27,6 +27,8 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
   them, or right-click to open, move or delete them all. To sort a long list quickly, search,
   click a result, press Ctrl+A, then right-click and choose **Move to…**
 - **Copy and paste** work as in PuTTY: selecting copies, right-click pastes.
+- **Terminal text:** the **Aa** button in the tab bar sets the font, its size and its weight.
+  Ctrl+plus and Ctrl+minus (⌘ on a Mac) change the size too.
 - **Light or dark:** the sun and moon button at the right of the tab bar switches the theme.
 - **Wider or narrower server list:** drag its right edge. Double-click the edge to go back to the
   usual width. Long names are shown in full when you point at them.
@@ -49,6 +51,19 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
 | Copy / paste | Ctrl+Shift+C / V | ⌘C / ⌘V |
 | Show or hide servers | Ctrl+Shift+B | ⌘B |
 | Text size | Ctrl+plus / minus / 0 | ⌘ plus / minus / 0 |
+
+## Running it on Linux
+
+Download from the release:
+- `Shoal_<version>_amd64.AppImage`: runs on most distributions. Make it executable
+  (`chmod +x Shoal_*.AppImage`) and start it. It updates itself in place.
+- `Shoal_<version>_amd64.deb` (Debian, Ubuntu) or `Shoal-<version>-1.x86_64.rpm` (Fedora, openSUSE):
+  install with `sudo apt install ./Shoal_*.deb` or `sudo dnf install ./Shoal-*.rpm`. New versions
+  open in the browser to install the same way.
+
+It needs WebKitGTK 4.1, which Ubuntu 22.04, Debian 12, Fedora 36 and later have. Saved
+passwords go to the desktop's keyring (GNOME Keyring or KWallet) through the Secret Service.
+PuTTY sessions are read from `~/.putty/sessions`.
 
 ## Running it on a Mac
 
@@ -90,7 +105,7 @@ code against real OpenSSH servers in Docker; the commands are at the top of that
 ## Where things are kept
 
 `%APPDATA%\dev.shoal.client` on Windows, `~/Library/Application Support/dev.shoal.client` on
-macOS: `servers.json` (servers and categories, no passwords), `snippets.json` (once you change a
+macOS, `~/.config/dev.shoal.client` on Linux: `servers.json` (servers and categories, no passwords), `snippets.json` (once you change a
 snippet) and `known_hosts`. `~/.ssh/known_hosts` is read but never
 changed.
 

@@ -12,6 +12,7 @@ Remote Connection:
 https://devlance.ams3.cdn.digitaloceanspaces.com/installation/shoal/
   windows/latest.json   Shoal_<version>_x64-setup.exe
   mac/latest.json       Shoal_<version>_universal.dmg
+  linux/latest.json     Shoal_<version>_amd64.AppImage, Shoal_<version>_amd64.deb, Shoal-<version>-1.x86_64.rpm
 ```
 
 Shoal checks `latest.json` 30 seconds after it starts and then every 6 hours. You can also check
@@ -23,6 +24,8 @@ started tells you what went wrong. When a newer version exists, a card offers it
 | --- | --- |
 | Windows | **Install and restart** downloads the installer and checks its size and SHA-256. It then runs the installer, which closes Shoal, updates it and opens it again. If sessions are open, Shoal asks first. |
 | macOS | **Download** opens the `.dmg` in the browser. Drag Shoal into Applications to replace the old copy. |
+| Linux, AppImage | **Install and restart** downloads the new AppImage, checks it, puts it in place of the old one and starts it. |
+| Linux, .deb or .rpm | **Download** opens the new package in the browser, to install like the first. |
 
 Copies from the Microsoft Store or the App Store never check, and debug builds never install.
 
@@ -32,7 +35,8 @@ Copies from the Microsoft Store or the App Store never check, and debug builds n
    for example `0.4.0`.
 2. Build:
    - Windows: `npm run tauri build`.
-   - macOS: run the **Build installers** workflow and download the `shoal-macOS` artifact.
+   - macOS and Linux: run the **Build installers** workflow and download the `shoal-macOS` and
+     `shoal-Linux` artifacts.
 3. Publish. Each command uploads the installer first and `latest.json` last. Try `--dry-run`
    first:
 
@@ -40,7 +44,12 @@ Copies from the Microsoft Store or the App Store never check, and debug builds n
    npm run publish:windows -- --notes "What changed" --dry-run
    npm run publish:windows -- --notes "What changed"
    npm run publish:mac -- path/to/Shoal_0.4.0_universal.dmg --notes "What changed"
+   npm run publish:linux -- path/to/Shoal_0.4.0_amd64.AppImage path/to/Shoal_0.4.0_amd64.deb \
+     path/to/Shoal-0.4.0-1.x86_64.rpm --notes "What changed"
    ```
+
+   The Mac and Linux files are in the `shoal-macOS` and `shoal-Linux` artifacts of the
+   **Build installers** workflow. For Linux, put the AppImage first.
 
 The keys are in `.env.publish` in the repo root. This file is git-ignored, so never commit it.
 It holds the same `AWS_*` values as Remote Connection, plus `SHOAL_PUBLISH_PREFIX`. Publishing a

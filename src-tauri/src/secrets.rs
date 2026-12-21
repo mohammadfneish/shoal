@@ -1,5 +1,6 @@
 //! Passwords and key passphrases. Kept in memory until the app quits, and in the
-//! system keychain (Windows Credential Manager, macOS Keychain) only on request.
+//! system keychain (Windows Credential Manager, macOS Keychain, the Secret Service on Linux)
+//! only on request.
 
 use std::{
     collections::HashMap,

@@ -2,8 +2,9 @@
 //!
 //! `scripts/publish.mjs` uploads `<BASE>/<os>/latest.json` with the version, the installer's
 //! URL, size and SHA-256. On Windows the installer is downloaded, checked and run in passive
-//! mode, which closes Shoal, installs and starts it again. On macOS the .dmg opens in the
-//! browser. Copies from the Microsoft Store or the App Store never update themselves.
+//! mode, which closes Shoal, installs and starts it again. A Linux AppImage is downloaded,
+//! checked and put in place of the running one, which then starts again. On macOS, and for a
+//! Linux .deb or .rpm install, the new package opens in the browser. Copies from the Microsoft Store or the App Store never update themselves.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -128,9 +129,20 @@ pub fn is_dev_version(v: &str) -> bool {
 /// The installer for this computer: the right kind of file, for this processor if the
 /// release has several.
 fn pick_asset(m: &Manifest) -> Option<Asset> {
-    let ext = if OS == "mac" { ".dmg" } else { ".exe" };
-    let arch = match (OS, std::env::consts::ARCH) {
+    pick_asset_for(m, OS, appimage().is_some())
+}
+
+fn pick_asset_for(m: &Manifest, os: &str, appimage: bool) -> Option<Asset> {
+    let ext = match os {
+        "mac" => ".dmg",
+        "linux" if appimage => ".appimage",
+        "linux" => ".deb",
+        _ => ".exe",
+    };
+    let arch = match (os, std::env::consts::ARCH) {
         ("mac", _) => ["universal", std::env::consts::ARCH],
+        ("linux", "aarch64") => ["arm64", "aarch64"],
+        ("linux", _) => ["amd64", "x86_64"],
         (_, "aarch64") => ["arm64", "aarch64"],
         _ => ["x64", "x86_64"],
     };
@@ -187,8 +199,8 @@ pub fn check(current: &str) -> Result<Option<Update>, String> {
 }
 
 /// Downloads into `<name>.partial`, checks size and SHA-256, then gives it its real name, so a
-/// broken download is never run. Only Windows installs in place; macOS opens the browser.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// broken download is never run. Used where Shoal installs in place: Windows, Linux AppImage.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn download(asset: &Asset, dir: &std::path::Path, progress: impl Fn(u64, u64)) -> Result<std::path::PathBuf, String> {
     let name = std::path::Path::new(&asset.file)
         .file_name()
@@ -249,25 +261,60 @@ pub fn install(update: &Update, progress: impl Fn(u64, u64)) -> Result<(), Strin
     Ok(())
 }
 
+/// Linux: an AppImage is replaced by the new one and that is started; the caller then quits.
+/// A .deb or .rpm install gets the new package in the browser, to install like the first.
+#[cfg(target_os = "linux")]
+pub fn install(update: &Update, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    let Some(current) = appimage() else { return open_download(&update.asset.url) };
+    let dir = current.parent().ok_or("The AppImage's folder is not known.")?;
+    // In the same folder, so that the rename below cannot cross file systems.
+    let file = download(&update.asset, &dir.join(".shoal-update"), progress)
+        .map_err(|e| format!("{e} (Shoal needs to be able to write to {})", dir.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    // Linux keeps the running program's file until it exits, so replacing it is safe.
+    std::fs::rename(&file, &current).map_err(|e| format!("Could not replace {}: {e}", current.display()))?;
+    let _ = std::fs::remove_dir(dir.join(".shoal-update"));
+    std::process::Command::new(&current)
+        .spawn()
+        .map_err(|e| format!("Updated, but could not start the new version: {e}"))?;
+    Ok(())
+}
+
 /// macOS: the disk image opens in the browser; dragging it to Applications is up to the user.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn install(update: &Update, _progress: impl Fn(u64, u64)) -> Result<(), String> {
+    open_download(&update.asset.url)
+}
+
+#[cfg(not(windows))]
+fn open_download(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
-    if !update.asset.url.starts_with("https://") {
+    if !url.starts_with("https://") {
         return Err("The download address is not secure.".into());
     }
     std::process::Command::new(opener)
-        .arg(&update.asset.url)
+        .arg(url)
         .spawn()
         .map_err(|e| format!("Could not open the download: {e}"))?;
     Ok(())
 }
 
+/// The AppImage Shoal runs from, if it is one. Its runtime sets APPIMAGE to the file's path.
+fn appimage() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_file())
+}
+
 /// Whether `install` replaces this copy (and so Shoal must quit) or only opens a download.
-pub const INSTALLS_IN_PLACE: bool = cfg!(windows);
+pub fn installs_in_place() -> bool {
+    cfg!(windows) || appimage().is_some()
+}
 
 #[cfg(test)]
 mod tests {
@@ -294,16 +341,44 @@ mod tests {
             version: "9.0.0".into(),
             notes: String::new(),
             main: asset("Shoal_9.0.0_universal.dmg"),
-            assets: vec![asset("Shoal_9.0.0_universal.dmg"), asset("Shoal_9.0.0_arm64-setup.exe"), asset("Shoal_9.0.0_x64-setup.exe")],
+            assets: vec![
+                asset("Shoal_9.0.0_universal.dmg"),
+                asset("Shoal_9.0.0_arm64-setup.exe"),
+                asset("Shoal_9.0.0_x64-setup.exe"),
+                asset("Shoal_9.0.0_amd64.deb"),
+                asset("Shoal_9.0.0_arm64.deb"),
+            ],
         };
-        let got = pick_asset(&m).unwrap().file;
+        let got = pick_asset_for(&m, OS, false).unwrap().file;
         if OS == "mac" {
             assert_eq!(got, "Shoal_9.0.0_universal.dmg");
+        } else if OS == "linux" {
+            let arch = if std::env::consts::ARCH == "aarch64" { "arm64" } else { "amd64" };
+            assert_eq!(got, format!("Shoal_9.0.0_{arch}.deb"));
         } else if std::env::consts::ARCH == "aarch64" {
             assert_eq!(got, "Shoal_9.0.0_arm64-setup.exe");
         } else {
             assert_eq!(got, "Shoal_9.0.0_x64-setup.exe");
         }
+    }
+
+    #[test]
+    fn linux_picks_the_appimage_or_the_deb() {
+        let m = Manifest {
+            version: "9.0.0".into(),
+            notes: String::new(),
+            main: asset("Shoal_9.0.0_amd64.AppImage"),
+            assets: vec![
+                asset("Shoal_9.0.0_amd64.AppImage"),
+                asset("Shoal_9.0.0_amd64.deb"),
+                asset("Shoal-9.0.0-1.x86_64.rpm"),
+            ],
+        };
+        if std::env::consts::ARCH == "x86_64" {
+            assert_eq!(pick_asset_for(&m, "linux", true).unwrap().file, "Shoal_9.0.0_amd64.AppImage");
+            assert_eq!(pick_asset_for(&m, "linux", false).unwrap().file, "Shoal_9.0.0_amd64.deb");
+        }
+        assert!(pick_asset_for(&m, "windows", false).is_none());
     }
 
     #[test]

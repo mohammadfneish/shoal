@@ -9,7 +9,8 @@
     "tauri": "tauri",
     "dist:store": "node scripts/dist-store.mjs",
     "publish:windows": "node scripts/publish.mjs windows",
-    "publish:mac": "node scripts/publish.mjs mac"
+    "publish:mac": "node scripts/publish.mjs mac",
+    "publish:linux": "node scripts/publish.mjs linux"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
