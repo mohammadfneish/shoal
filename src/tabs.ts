@@ -104,6 +104,19 @@ function fontOptions(f: TermFont) {
 
 export const termFont = (): TermFont => ({ ...font })
 
+/**
+ * The server list follows the same setting: the chosen font (the usual one keeps the list's own
+ * font), a size that grows with the terminal's from 13 pixels, and the weight.
+ */
+function applyToList(f: TermFont) {
+  const root = document.documentElement.style
+  if (f.family.trim()) root.setProperty('--list-font', familyCss(f.family))
+  else root.removeProperty('--list-font')
+  root.setProperty('--list-size', `${Math.round((26 * f.size) / DEFAULT_FONT.size) / 2}px`)
+  root.setProperty('--list-weight', String(f.weight))
+}
+applyToList(font)
+
 /** Applies to every terminal. `keep` saves it for the next start; without it, it is a preview. */
 export function setTermFont(f: TermFont, keep = true) {
   font = { ...f, size: Math.min(SIZES.max, Math.max(SIZES.min, Math.round(f.size))) }
@@ -112,6 +125,7 @@ export function setTermFont(f: TermFont, keep = true) {
     localStorage.setItem('fontSize', String(font.size))
     localStorage.setItem('fontWeight', String(font.weight))
   }
+  applyToList(font)
   const options = fontOptions(font)
   for (const t of tabs) Object.assign(t.term.options, options)
   active?.refit()

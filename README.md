@@ -27,8 +27,8 @@ same server in several tabs, and bring your saved sessions over from PuTTY.
   them, or right-click to open, move or delete them all. To sort a long list quickly, search,
   click a result, press Ctrl+A, then right-click and choose **Move to…**
 - **Copy and paste** work as in PuTTY: selecting copies, right-click pastes.
-- **Terminal text:** the **Aa** button in the tab bar sets the font, its size and its weight.
-  Ctrl+plus and Ctrl+minus (⌘ on a Mac) change the size too.
+- **Text:** the **Aa** button in the tab bar sets the font, its size and its weight, for the
+  terminals and the server list. Ctrl+plus and Ctrl+minus (⌘ on a Mac) change the size too.
 - **Light or dark:** the sun and moon button at the right of the tab bar switches the theme.
 - **Wider or narrower server list:** drag its right edge. Double-click the edge to go back to the
   usual width. Long names are shown in full when you point at them.

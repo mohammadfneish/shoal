@@ -1,5 +1,5 @@
-// The Terminal text dialog: font, size and weight. Changes show in the open terminals while it
-// is open; Save keeps them, Cancel or Esc puts back what was there.
+// The Text dialog: font, size and weight of the terminals and the server list. Changes show
+// while it is open; Save keeps them, Cancel or Esc puts back what was there.
 
 import * as tabs from './tabs'
 import { DEFAULT_FONT, familyCss, SIZES, type TermFont } from './tabs'
@@ -83,8 +83,8 @@ export function open() {
     preview,
     el('div', { className: 'actions' }, reset, el('span', { className: 'grow' }), cancel, el('button', { type: 'submit', className: 'primary' }, 'Save')),
   )
-  const d = dialog('Terminal text', form)
-  // No dimming: the terminals behind show the change too.
+  const d = dialog('Text', form)
+  // No dimming: the terminals and the server list behind show the change too.
   d.classList.add('see-through')
 
   // Show the choice in the preview and in every open terminal.
