@@ -1,4 +1,5 @@
 export const isMac = navigator.userAgent.includes('Mac')
+export const isLinux = !isMac && navigator.userAgent.includes('Linux')
 
 type Child = Node | string | null | undefined | false
 

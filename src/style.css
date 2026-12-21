@@ -1108,6 +1108,67 @@ label.check {
 .menu .danger-text {
   color: var(--danger);
 }
+/* Terminal text */
+.tools .aa {
+  width: 16px;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: center;
+}
+dialog.see-through {
+  width: 480px;
+}
+dialog.see-through::backdrop {
+  background: transparent;
+}
+.text-settings .pair > label {
+  flex: 1;
+}
+.text-settings .stepper {
+  gap: 4px;
+  align-items: center;
+}
+.text-settings .stepper input {
+  width: 64px;
+  text-align: center;
+}
+.text-settings .stepper .icon {
+  width: 32px;
+  height: 32px;
+}
+.text-settings label > input[type='text'] {
+  margin-top: 6px;
+}
+.font-preview {
+  min-height: 140px;
+  max-height: 260px;
+  margin: 0 0 16px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--term);
+  color: var(--text);
+  line-height: 1.25;
+  white-space: pre;
+}
+.font-preview b {
+  font-weight: var(--bold, 700);
+}
+.font-preview .prompt {
+  color: var(--accent);
+}
+.font-preview .path {
+  color: #74aee6;
+}
+.light .font-preview .path {
+  color: #1f68b5;
+}
+.actions .grow {
+  flex: 1;
+}
+
 /* Update */
 .welcome .about {
   color: var(--dim);

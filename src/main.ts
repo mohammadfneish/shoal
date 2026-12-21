@@ -6,6 +6,7 @@ import * as forms from './forms'
 import * as snippets from './snippets'
 import { onReload, reload, state } from './state'
 import * as tabs from './tabs'
+import * as textSettings from './textsettings'
 import './sidebar'
 import * as tree from './tree'
 import './update'
@@ -62,6 +63,7 @@ onTheme((t) => {
   themeButton.title = themeButton.ariaLabel = t === 'light' ? 'Switch to the dark theme' : 'Switch to the light theme'
 })
 themeButton.onclick = toggleTheme
+byId('text-toggle').onclick = () => textSettings.open()
 byId('toggle').onclick = () => document.body.classList.toggle('no-side')
 addEventListener('contextmenu', (e) => {
   if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault()

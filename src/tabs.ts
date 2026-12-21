@@ -9,7 +9,7 @@ import { promptForm } from './prompt'
 import { noteRecent } from './recent'
 import { address, DEFAULT, sameServer } from './state'
 import { onTheme, theme } from './theme'
-import { byId, confirmDialog, el, fail, isMac, menu } from './ui'
+import { byId, confirmDialog, el, fail, isLinux, isMac, menu } from './ui'
 
 type State = 'connecting' | 'connected' | 'closed'
 export type View = 'terminals' | 'welcome' | 'broadcast'
@@ -64,8 +64,58 @@ const palettes = {
   },
 }
 
-const DEFAULT_FONT = isMac ? 13 : 14
-let fontSize = Number(localStorage.getItem('fontSize')) || DEFAULT_FONT
+/** The terminal text. `family` is empty for this system's usual monospace font. */
+export interface TermFont {
+  family: string
+  size: number
+  /** CSS weight, 300 (light) to 700 (bold). Bold text is drawn 300 heavier. */
+  weight: number
+}
+
+export const DEFAULT_FAMILY = isMac
+  ? 'SF Mono, Menlo, monospace'
+  : isLinux
+    ? "'DejaVu Sans Mono', 'Ubuntu Mono', 'Liberation Mono', monospace"
+    : 'Cascadia Mono, Consolas, monospace'
+export const DEFAULT_FONT: TermFont = { family: '', size: isMac ? 13 : 14, weight: 400 }
+export const SIZES = { min: 8, max: 32 }
+
+let font: TermFont = {
+  family: localStorage.getItem('fontFamily') ?? '',
+  size: Number(localStorage.getItem('fontSize')) || DEFAULT_FONT.size,
+  weight: Number(localStorage.getItem('fontWeight')) || DEFAULT_FONT.weight,
+}
+
+/** A font name is quoted; a list someone typed is used as it is. The usual font follows as a fallback. */
+export function familyCss(family: string) {
+  const f = family.trim()
+  if (!f) return DEFAULT_FAMILY
+  return `${/[,'"]/.test(f) ? f : `"${f}"`}, ${DEFAULT_FAMILY}`
+}
+
+function fontOptions(f: TermFont) {
+  return {
+    fontFamily: familyCss(f.family),
+    fontSize: f.size,
+    fontWeight: String(f.weight) as '400',
+    fontWeightBold: String(Math.min(900, f.weight + 300)) as '700',
+  }
+}
+
+export const termFont = (): TermFont => ({ ...font })
+
+/** Applies to every terminal. `keep` saves it for the next start; without it, it is a preview. */
+export function setTermFont(f: TermFont, keep = true) {
+  font = { ...f, size: Math.min(SIZES.max, Math.max(SIZES.min, Math.round(f.size))) }
+  if (keep) {
+    localStorage.setItem('fontFamily', font.family)
+    localStorage.setItem('fontSize', String(font.size))
+    localStorage.setItem('fontWeight', String(font.weight))
+  }
+  const options = fontOptions(font)
+  for (const t of tabs) Object.assign(t.term.options, options)
+  active?.refit()
+}
 
 const tabs: Tab[] = []
 // Open terminals change colour with the rest of the window. Runs once now, with no tabs yet.
@@ -88,8 +138,7 @@ class Tab {
   readonly screen = el('div', { className: 'screen' })
   readonly term = new Terminal({
     theme: palettes[theme()],
-    fontSize,
-    fontFamily: isMac ? 'SF Mono, Menlo, monospace' : 'Cascadia Mono, Consolas, monospace',
+    ...fontOptions(font),
     scrollback: 10000,
     cursorBlink: true,
     macOptionIsMeta: true,
@@ -399,12 +448,7 @@ export function refreshServers(servers: Server[]) {
   }
 }
 
-function setFont(size: number) {
-  fontSize = Math.min(32, Math.max(8, size))
-  localStorage.setItem('fontSize', String(fontSize))
-  for (const t of tabs) t.term.options.fontSize = fontSize
-  active?.refit()
-}
+const setFont = (size: number) => setTermFont({ ...font, size })
 
 function step(by: number) {
   if (active && tabs.length) activate(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length])
@@ -422,9 +466,9 @@ function shortcut(e: KeyboardEvent): (() => void) | null {
     const t = tabs[Number(e.code[5]) - 1]
     return () => t && activate(t)
   }
-  if (e.key === '=' || e.key === '+') return () => setFont(fontSize + 1)
-  if (e.key === '-' && !e.shiftKey) return () => setFont(fontSize - 1)
-  if (e.code === 'Digit0' && !e.shiftKey) return () => setFont(DEFAULT_FONT)
+  if (e.key === '=' || e.key === '+') return () => setFont(font.size + 1)
+  if (e.key === '-' && !e.shiftKey) return () => setFont(font.size - 1)
+  if (e.code === 'Digit0' && !e.shiftKey) return () => setFont(DEFAULT_FONT.size)
   if (isMac === e.shiftKey) return null
   switch (e.code) {
     case 'KeyT':
